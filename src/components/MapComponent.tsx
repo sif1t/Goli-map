@@ -1,0 +1,336 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { MapContainer, TileLayer, Marker, Popup, useMapEvents } from 'react-leaflet';
+import { Icon } from 'leaflet';
+import type { LatLngExpression } from 'leaflet';
+import { MapPin, AlertTriangle, Droplets, Store, X } from 'lucide-react';
+import type { Report, ReportType } from '@/lib/database.types';
+import 'leaflet/dist/leaflet.css';
+
+interface MapComponentProps {
+  reports: Report[];
+  onAddReport: (data: {
+    title: string;
+    description: string;
+    type: ReportType;
+    latitude: number;
+    longitude: number;
+  }) => Promise<{ success: boolean; error?: string }>;
+}
+
+// Custom marker icons for different report types
+const createCustomIcon = (color: string) => {
+  return new Icon({
+    iconUrl: `https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-${color}.png`,
+    shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png',
+    iconSize: [25, 41],
+    iconAnchor: [12, 41],
+    popupAnchor: [1, -34],
+    shadowSize: [41, 41],
+  });
+};
+
+const icons = {
+  narrow_lane: createCustomIcon('red'),
+  electrical_hazard: createCustomIcon('orange'),
+  water_clogging: createCustomIcon('blue'),
+  verified_shop: createCustomIcon('green'),
+};
+
+const reportTypeLabels: Record<ReportType, { label: string; icon: React.ReactElement }> = {
+  narrow_lane: { label: 'Narrow Lane', icon: <MapPin className="w-4 h-4" /> },
+  electrical_hazard: { label: 'Electrical Hazard', icon: <AlertTriangle className="w-4 h-4" /> },
+  water_clogging: { label: 'Water Clogging', icon: <Droplets className="w-4 h-4" /> },
+  verified_shop: { label: 'Verified Shop', icon: <Store className="w-4 h-4" /> },
+};
+
+function AddReportButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      className="absolute top-4 right-4 z-[1000] bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg shadow-lg font-medium transition-colors"
+    >
+      + Add Report
+    </button>
+  );
+}
+
+function MapClickHandler({
+  isAddingReport,
+  onMapClick,
+}: {
+  isAddingReport: boolean;
+  onMapClick: (lat: number, lng: number) => void;
+}) {
+  useMapEvents({
+    click(e) {
+      if (isAddingReport) {
+        onMapClick(e.latlng.lat, e.latlng.lng);
+      }
+    },
+  });
+  return null;
+}
+
+function ReportModal({
+  isOpen,
+  onClose,
+  onSubmit,
+  coordinates,
+}: {
+  isOpen: boolean;
+  onClose: () => void;
+  onSubmit: (data: { title: string; description: string; type: ReportType }) => void;
+  coordinates: { lat: number; lng: number } | null;
+}) {
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [type, setType] = useState<ReportType>('narrow_lane');
+
+  if (!isOpen || !coordinates) return null;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    onSubmit({ title, description, type });
+    setTitle('');
+    setDescription('');
+    setType('narrow_lane');
+  };
+
+  return (
+    <div className="fixed inset-0 z-[2000] flex items-center justify-center bg-black bg-opacity-50">
+      <div className="bg-white rounded-lg shadow-2xl w-full max-w-md mx-4">
+        <div className="flex items-center justify-between p-4 border-b">
+          <h2 className="text-xl font-bold text-gray-800">Add New Report</h2>
+          <button
+            onClick={onClose}
+            className="text-gray-500 hover:text-gray-700 transition-colors"
+          >
+            <X className="w-6 h-6" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-4 space-y-4">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Title
+            </label>
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              required
+              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+              placeholder="Brief title for the report"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Description
+            </label>
+            <textarea
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              required
+              rows={4}
+              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+              placeholder="Provide details about the issue or location"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Report Type
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {Object.entries(reportTypeLabels).map(([key, { label, icon }]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setType(key as ReportType)}
+                  className={`flex items-center gap-2 p-3 rounded-md border-2 transition-all ${
+                    type === key
+                      ? 'border-blue-600 bg-blue-50 text-blue-700'
+                      : 'border-gray-200 hover:border-gray-300'
+                  }`}
+                >
+                  {icon}
+                  <span className="text-sm font-medium">{label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="text-xs text-gray-500">
+            Location: {coordinates.lat.toFixed(6)}, {coordinates.lng.toFixed(6)}
+          </div>
+
+          <div className="flex gap-2 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-1 px-4 py-2 border border-gray-300 rounded-md text-gray-700 hover:bg-gray-50 transition-colors"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors"
+            >
+              Submit Report
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+export default function MapComponent({ reports, onAddReport }: MapComponentProps) {
+  const [userLocation, setUserLocation] = useState<LatLngExpression>([23.8103, 90.4125]); // Default: Dhaka
+  const [isAddingReport, setIsAddingReport] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [selectedCoordinates, setSelectedCoordinates] = useState<{ lat: number; lng: number } | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [isMounted, setIsMounted] = useState(false);
+
+  useEffect(() => {
+    // Ensure component is fully mounted before initializing map
+    setIsMounted(true);
+  }, []);
+
+  useEffect(() => {
+    // Get user's current location
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          setUserLocation([position.coords.latitude, position.coords.longitude]);
+        },
+        (error) => {
+          console.error('Error getting location:', error);
+          // Keep default Dhaka location
+        }
+      );
+    }
+  }, []);
+
+  const handleAddReportClick = () => {
+    setIsAddingReport(true);
+  };
+
+  const handleMapClick = (lat: number, lng: number) => {
+    setSelectedCoordinates({ lat, lng });
+    setModalOpen(true);
+    setIsAddingReport(false);
+  };
+
+  const handleModalSubmit = async (data: { title: string; description: string; type: ReportType }) => {
+    if (!selectedCoordinates) return;
+
+    setIsLoading(true);
+    try {
+      const result = await onAddReport({
+        ...data,
+        latitude: selectedCoordinates.lat,
+        longitude: selectedCoordinates.lng,
+      });
+      
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to add report');
+      }
+      
+      setModalOpen(false);
+      setSelectedCoordinates(null);
+    } catch (error) {
+      console.error('Error submitting report:', error);
+      alert('Failed to submit report. Please try again.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleModalClose = () => {
+    setModalOpen(false);
+    setSelectedCoordinates(null);
+    setIsAddingReport(false);
+  };
+
+  if (!isMounted) {
+    return (
+      <div className="w-full h-screen flex items-center justify-center bg-gray-100">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
+          <p className="text-gray-600">Initializing map...</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative w-full h-screen">
+      <MapContainer
+        center={userLocation}
+        zoom={13}
+        className="w-full h-full"
+        zoomControl={true}
+        scrollWheelZoom={true}
+      >
+        <TileLayer
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+        />
+
+        <MapClickHandler isAddingReport={isAddingReport} onMapClick={handleMapClick} />
+
+        {reports.map((report) => (
+          <Marker
+            key={report.id}
+            position={[report.latitude, report.longitude]}
+            icon={icons[report.type]}
+          >
+            <Popup>
+              <div className="p-2">
+                <div className="flex items-center gap-2 mb-2">
+                  {reportTypeLabels[report.type].icon}
+                  <span className="font-semibold text-sm">
+                    {reportTypeLabels[report.type].label}
+                  </span>
+                </div>
+                <h3 className="font-bold text-base mb-1">{report.title}</h3>
+                <p className="text-sm text-gray-600 mb-2">{report.description}</p>
+                <p className="text-xs text-gray-400">
+                  {new Date(report.created_at).toLocaleDateString()}
+                </p>
+              </div>
+            </Popup>
+          </Marker>
+        ))}
+      </MapContainer>
+
+      <AddReportButton onClick={handleAddReportClick} />
+
+      {isAddingReport && (
+        <div className="absolute bottom-4 left-1/2 transform -translate-x-1/2 z-[1000] bg-blue-600 text-white px-6 py-3 rounded-full shadow-lg">
+          Click anywhere on the map to add a report
+        </div>
+      )}
+
+      <ReportModal
+        isOpen={modalOpen}
+        onClose={handleModalClose}
+        onSubmit={handleModalSubmit}
+        coordinates={selectedCoordinates}
+      />
+
+      {isLoading && (
+        <div className="absolute inset-0 z-[2001] flex items-center justify-center bg-black bg-opacity-30">
+          <div className="bg-white p-4 rounded-lg shadow-xl">
+            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
