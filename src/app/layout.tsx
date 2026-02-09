@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import ServiceWorkerRegistrar from '@/components/ServiceWorkerRegistrar';
+import { AuthProvider } from '@/components/AuthProvider';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -32,7 +33,9 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <body className="antialiased" suppressHydrationWarning>
-        {children}
+        <AuthProvider>
+          {children}
+        </AuthProvider>
         <ServiceWorkerRegistrar />
       </body>
     </html>

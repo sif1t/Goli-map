@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { MapContainer, TileLayer, Marker, Popup, useMapEvents } from 'react-leaflet';
+import { useEffect, useState, useRef } from 'react';
+import { MapContainer, TileLayer, Marker, Popup, useMapEvents, useMap } from 'react-leaflet';
 import { Icon } from 'leaflet';
 import type { LatLngExpression } from 'leaflet';
 import { MapPin, AlertTriangle, Droplets, Store, X } from 'lucide-react';
 import type { Report, ReportType } from '@/lib/database.types';
+import MapSearch from './MapSearch';
 import 'leaflet/dist/leaflet.css';
 
 interface MapComponentProps {
@@ -49,11 +50,21 @@ function AddReportButton({ onClick }: { onClick: () => void }) {
   return (
     <button
       onClick={onClick}
-      className="absolute top-4 right-4 z-[1000] bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg shadow-lg font-medium transition-colors"
+      className="absolute bottom-20 right-4 z-[1000] bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg shadow-lg font-medium transition-colors"
     >
       + Add Report
     </button>
   );
+}
+
+function MapController({ center, zoom }: { center: LatLngExpression; zoom: number }) {
+  const map = useMap();
+  
+  useEffect(() => {
+    map.setView(center, zoom);
+  }, [center, zoom, map]);
+  
+  return null;
 }
 
 function MapClickHandler({
@@ -190,6 +201,8 @@ function ReportModal({
 
 export default function MapComponent({ reports, onAddReport }: MapComponentProps) {
   const [userLocation, setUserLocation] = useState<LatLngExpression>([23.8103, 90.4125]); // Default: Dhaka
+  const [mapCenter, setMapCenter] = useState<LatLngExpression>([23.8103, 90.4125]);
+  const [mapZoom, setMapZoom] = useState(13);
   const [isAddingReport, setIsAddingReport] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [selectedCoordinates, setSelectedCoordinates] = useState<{ lat: number; lng: number } | null>(null);
@@ -206,7 +219,9 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
     if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         (position) => {
-          setUserLocation([position.coords.latitude, position.coords.longitude]);
+          const newLocation: LatLngExpression = [position.coords.latitude, position.coords.longitude];
+          setUserLocation(newLocation);
+          setMapCenter(newLocation);
         },
         (error) => {
           console.error('Error getting location:', error);
@@ -215,6 +230,11 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
       );
     }
   }, []);
+
+  const handleLocationSelect = (lat: number, lng: number, zoom: number = 15) => {
+    setMapCenter([lat, lng]);
+    setMapZoom(zoom);
+  };
 
   const handleAddReportClick = () => {
     setIsAddingReport(true);
@@ -282,6 +302,7 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
 
+        <MapController center={mapCenter} zoom={mapZoom} />
         <MapClickHandler isAddingReport={isAddingReport} onMapClick={handleMapClick} />
 
         {reports.map((report) => (
@@ -309,6 +330,7 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
         ))}
       </MapContainer>
 
+      <MapSearch reports={reports} onLocationSelect={handleLocationSelect} />
       <AddReportButton onClick={handleAddReportClick} />
 
       {isAddingReport && (

@@ -8,6 +8,6 @@ export default async function Home() {
   return (
     <main className="w-full h-screen overflow-hidden">
       <MapWrapper reports={reports} onAddReport={addReport} />
-    </main>
+    </main>   
   );
 }

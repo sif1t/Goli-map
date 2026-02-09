@@ -2,6 +2,7 @@
 
 import dynamic from 'next/dynamic';
 import type { Report, ReportType } from '@/lib/database.types';
+import AppHeader from './AppHeader';
 
 const MapComponent = dynamic(() => import('./MapComponent'), {
   ssr: false,
@@ -27,5 +28,10 @@ interface MapWrapperProps {
 }
 
 export default function MapWrapper({ reports, onAddReport }: MapWrapperProps) {
-  return <MapComponent reports={reports} onAddReport={onAddReport} />;
+  return (
+    <>
+      <AppHeader />
+      <MapComponent reports={reports} onAddReport={onAddReport} />
+    </>
+  );
 }
