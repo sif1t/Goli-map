@@ -104,13 +104,19 @@ export default function AuthModal({
         setSuccess(
           result.message || "Account created successfully! You can now sign in."
         );
+        
+        // Don't automatically switch to login if email confirmation is required
+        const needsEmailVerification = result.message?.includes("verification link");
+        
         setTimeout(() => {
-          setMode("login");
+          if (!needsEmailVerification) {
+            setMode("login");
+          }
           setRegisterEmail("");
           setRegisterPassword("");
           setRegisterConfirmPassword("");
           setFullName("");
-        }, 2000);
+        }, needsEmailVerification ? 5000 : 2000);
       }
     } catch (err) {
       setError("An unexpected error occurred");

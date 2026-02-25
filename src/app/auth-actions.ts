@@ -1,8 +1,7 @@
 "use server";
 
-import { supabase } from "@/lib/supabase";
+import { createClient } from "@/lib/supabase-server";
 import { revalidatePath } from "next/cache";
-import { cookies } from "next/headers";
 
 export async function signUp(formData: {
   email: string;
@@ -30,6 +29,7 @@ export async function signUp(formData: {
       return { success: false, error: "Please enter a valid email address" };
     }
 
+    const supabase = await createClient();
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
@@ -46,9 +46,14 @@ export async function signUp(formData: {
     }
 
     if (data.user) {
+      // Check if email confirmation is required
+      const emailConfirmationRequired = !data.session;
+
       return {
         success: true,
-        message: "Account created successfully! Please check your email to verify your account.",
+        message: emailConfirmationRequired
+          ? "Account created! Please check your email and click the verification link before signing in."
+          : "Account created successfully! You can now sign in.",
       };
     }
 
@@ -70,13 +75,67 @@ export async function signIn(formData: {
       return { success: false, error: "Email and password are required" };
     }
 
+    // Check Supabase connection
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+    if (!supabaseUrl || !supabaseKey) {
+      console.error("Supabase credentials not configured");
+      return {
+        success: false,
+        error:
+          "Database connection not configured. Please check your environment variables.",
+      };
+    }
+
+    const supabase = await createClient();
     const { data, error } = await supabase.auth.signInWithPassword({
       email,
       password,
     });
 
     if (error) {
-      console.error("Sign in error:", error);
+      console.error("Sign in error:", {
+        message: error.message,
+        status: (error as any).status,
+        code: (error as any).code,
+        details: error,
+      });
+
+      // Handle specific error cases
+      // Database connection error
+      if (
+        error.message?.includes("Database error") ||
+        error.message?.includes("querying schema") ||
+        (error as any).status === 500
+      ) {
+        return {
+          success: false,
+          error:
+            "Database connection error. Please verify your Supabase credentials in .env.local file.",
+        };
+      }
+
+      // Check error code or message for email not confirmed
+      if (
+        error.message?.includes("Email not confirmed") ||
+        (error as any).code === "email_not_confirmed"
+      ) {
+        return {
+          success: false,
+          error:
+            "Please verify your email first. Check your inbox for the verification link or contact support.",
+        };
+      }
+
+      if (error.message === "Invalid login credentials") {
+        return {
+          success: false,
+          error:
+            "Invalid email or password. If you just signed up, please verify your email first.",
+        };
+      }
+
       return { success: false, error: error.message };
     }
 
@@ -94,6 +153,7 @@ export async function signIn(formData: {
 
 export async function signOut(): Promise<{ success: boolean; error?: string }> {
   try {
+    const supabase = await createClient();
     const { error } = await supabase.auth.signOut();
 
     if (error) {
@@ -111,7 +171,11 @@ export async function signOut(): Promise<{ success: boolean; error?: string }> {
 
 export async function getCurrentUser() {
   try {
-    const { data: { user }, error } = await supabase.auth.getUser();
+    const supabase = await createClient();
+    const {
+      data: { user },
+      error,
+    } = await supabase.auth.getUser();
 
     if (error) {
       console.error("Get user error:", error);

@@ -1,11 +1,12 @@
 "use server";
 
-import { supabase } from "@/lib/supabase";
+import { createClient } from "@/lib/supabase-server";
 import type { Report, ReportType } from "@/lib/database.types";
 import { revalidatePath } from "next/cache";
 
 export async function getReports(): Promise<Report[]> {
   try {
+    const supabase = await createClient();
     const { data, error } = await supabase
       .from("reports")
       .select("*")
@@ -63,6 +64,7 @@ export async function addReport(reportData: {
       longitude,
     };
 
+    const supabase = await createClient();
     const { data, error } = await supabase
       .from("reports")
       .insert(insertData as any)
@@ -90,6 +92,7 @@ export async function getNearbyReports(
   radiusInMeters: number = 5000,
 ): Promise<Report[]> {
   try {
+    const supabase = await createClient();
     // Use PostGIS ST_DWithin to find reports within a certain radius
     // Note: This function must be created in Supabase (see supabase-nearby-function.sql)
     const { data, error } = await supabase.rpc("get_nearby_reports", {
