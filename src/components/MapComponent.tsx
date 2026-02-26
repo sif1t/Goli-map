@@ -208,6 +208,10 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
   const [selectedCoordinates, setSelectedCoordinates] = useState<{ lat: number; lng: number } | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
+  const [routePath, setRoutePath] = useState<LatLngExpression[] | null>(null);
+  const [routeInfo, setRouteInfo] = useState<{ distance: string; duration: string } | null>(null);
+  const [routeStart, setRouteStart] = useState<LatLngExpression | null>(null);
+  const [routeEnd, setRouteEnd] = useState<LatLngExpression | null>(null);
 
   useEffect(() => {
     // Ensure component is fully mounted before initializing map
@@ -234,6 +238,62 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
   const handleLocationSelect = (lat: number, lng: number, zoom: number = 17) => {
     setMapCenter([lat, lng]);
     setMapZoom(zoom);
+  };
+
+  const handleDirectionsRequest = async (from: [number, number], to: [number, number]) => {
+    try {
+      setIsLoading(true);
+      
+      // Use OSRM (Open Source Routing Machine) for routing
+      const response = await fetch(
+        `https://router.project-osrm.org/route/v1/driving/${from[1]},${from[0]};${to[1]},${to[0]}?overview=full&geometries=geojson`
+      );
+
+      if (!response.ok) {
+        throw new Error('Routing failed');
+      }
+
+      const data = await response.json();
+
+      if (data.code === 'Ok' && data.routes && data.routes.length > 0) {
+        const route = data.routes[0];
+        
+        // Convert coordinates from [lng, lat] to [lat, lng]
+        const coordinates: LatLngExpression[] = route.geometry.coordinates.map(
+          (coord: [number, number]) => [coord[1], coord[0]] as LatLngExpression
+        );
+
+        // Calculate distance and duration
+        const distanceKm = (route.distance / 1000).toFixed(1);
+        const durationMin = Math.round(route.duration / 60);
+
+        setRoutePath(coordinates);
+        setRouteStart(from as LatLngExpression);
+        setRouteEnd(to as LatLngExpression);
+        setRouteInfo({
+          distance: `${distanceKm} কিমি / ${distanceKm} km`,
+          duration: `${durationMin} মিনিট / ${durationMin} min`,
+        });
+
+        // Fit map to show entire route
+        setMapCenter(from as LatLngExpression);
+        setMapZoom(12);
+      } else {
+        throw new Error('No route found');
+      }
+    } catch (error) {
+      console.error('Direction error:', error);
+      alert('রুট খুঁজে পাওয়া যায়নি / Route not found');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleClearRoute = () => {
+    setRoutePath(null);
+    setRouteInfo(null);
+    setRouteStart(null);
+    setRouteEnd(null);
   };
 
   const handleAddReportClick = () => {
@@ -396,10 +456,95 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
             </Popup>
           </Marker>
         ))}
+
+        {/* Route Visualization */}
+        {routePath && (
+          <>
+            {/* Route Line */}
+            <Polyline
+              positions={routePath}
+              pathOptions={{
+                color: '#4285F4',
+                weight: 5,
+                opacity: 0.8,
+              }}
+            />
+
+            {/* Start Marker */}
+            {routeStart && (
+              <Marker
+                position={routeStart}
+                icon={new Icon({
+                  iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-green.png',
+                  shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png',
+                  iconSize: [25, 41],
+                  iconAnchor: [12, 41],
+                  popupAnchor: [1, -34],
+                  shadowSize: [41, 41],
+                })}
+              >
+                <Popup>
+                  <div className="text-sm font-semibold">
+                    শুরুর স্থান / Starting Point
+                  </div>
+                </Popup>
+              </Marker>
+            )}
+
+            {/* End Marker */}
+            {routeEnd && (
+              <Marker
+                position={routeEnd}
+                icon={new Icon({
+                  iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-red.png',
+                  shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png',
+                  iconSize: [25, 41],
+                  iconAnchor: [12, 41],
+                  popupAnchor: [1, -34],
+                  shadowSize: [41, 41],
+                })}
+              >
+                <Popup>
+                  <div className="text-sm font-semibold">
+                    গন্তব্য / Destination
+                  </div>
+                </Popup>
+              </Marker>
+            )}
+          </>
+        )}
       </MapContainer>
 
-      <GoogleMapSearch reports={reports} onLocationSelect={handleLocationSelect} />
+      <GoogleMapSearch 
+        reports={reports} 
+        onLocationSelect={handleLocationSelect}
+        onDirectionsRequest={handleDirectionsRequest}
+      />
       <AddReportButton onClick={handleAddReportClick} />
+
+      {/* Route Information Display */}
+      {routeInfo && (
+        <div className="absolute top-20 left-4 z-[1000] bg-white rounded-lg shadow-lg p-4 max-w-xs">
+          <div className="flex items-start justify-between mb-2">
+            <div>
+              <h3 className="font-bold text-sm mb-1">রুট তথ্য / Route Info</h3>
+              <div className="space-y-1 text-xs text-gray-600">
+                <p>📏 দূরত্ব: {routeInfo.distance}</p>
+                <p>⏱️ সময়: {routeInfo.duration}</p>
+              </div>
+            </div>
+            <button
+              onClick={handleClearRoute}
+              className="text-gray-400 hover:text-gray-600"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="text-xs text-blue-600 mt-2">
+            🟢 শুরু → 🔴 গন্তব্য
+          </div>
+        </div>
+      )}
 
       {isAddingReport && (
         <div className="absolute bottom-4 left-1/2 transform -translate-x-1/2 z-[1000] bg-blue-600 text-white px-6 py-3 rounded-full shadow-lg">

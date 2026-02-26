@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { Search, X, Navigation, ArrowRightLeft, MapPin, Clock, TrendingUp, Star, Phone, Globe, Navigation2, ChevronRight } from "lucide-react";
+import { Search, X, Navigation, ArrowRightLeft, Ruler, Clock, Star, MapPin as PinIcon, MapPin, Phone, Globe, Heart, Share2, Bookmark } from "lucide-react";
 import type { Report } from "@/lib/database.types";
 
 interface SearchResult {
@@ -16,9 +16,10 @@ interface SearchResult {
   icon?: string;
   distance?: string;
   rating?: number;
+  reviews?: number;
+  openNow?: boolean;
   phone?: string;
   website?: string;
-  openNow?: boolean;
 }
 
 interface MapSearchProps {
@@ -41,7 +42,47 @@ export default function GoogleMapSearch({
   const [showDirections, setShowDirections] = useState(false);
   const [fromLocation, setFromLocation] = useState("");
   const [toLocation, setToLocation] = useState("");
+  const [fromSuggestions, setFromSuggestions] = useState<SearchResult[]>([]);
+  const [toSuggestions, setToSuggestions] = useState<SearchResult[]>([]);
+  const [showFromSuggestions, setShowFromSuggestions] = useState(false);
+  const [showToSuggestions, setShowToSuggestions] = useState(false);
+  const [recentSearches, setRecentSearches] = useState<SearchResult[]>([]);
+  const [savedPlaces, setSavedPlaces] = useState<SearchResult[]>([]);
+  const [userLocation, setUserLocation] = useState<[number, number] | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const searchRef = useRef<HTMLDivElement>(null);
+
+  // Quick search categories (Google Maps style) - Bilingual
+  const categories = [
+    { id: 'restaurants', label: 'রেস্টুরেন্ট', labelEn: 'Restaurants', icon: '🍽️', query: 'restaurant' },
+    { id: 'gas', label: 'গ্যাস', labelEn: 'Gas', icon: '⛽', query: 'fuel station' },
+    { id: 'groceries', label: 'মুদি', labelEn: 'Groceries', icon: '🛒', query: 'grocery' },
+    { id: 'hotels', label: 'হোটেল', labelEn: 'Hotels', icon: '🏨', query: 'hotel' },
+    { id: 'coffee', label: 'কফি', labelEn: 'Coffee', icon: '☕', query: 'cafe' },
+    { id: 'atm', label: 'এটিএম', labelEn: 'ATMs', icon: '💳', query: 'atm' },
+    { id: 'pharmacy', label: 'ফার্মেসি', labelEn: 'Pharmacy', icon: '💊', query: 'pharmacy' },
+    { id: 'hospital', label: 'হাসপাতাল', labelEn: 'Hospital', icon: '🏥', query: 'hospital' },
+  ];
+
+  // Get user's current location
+  useEffect(() => {
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          setUserLocation([position.coords.latitude, position.coords.longitude]);
+        },
+        (error) => console.error("Location error:", error)
+      );
+    }
+  }, []);
+
+  // Load recent searches from localStorage
+  useEffect(() => {
+    const saved = localStorage.getItem('recentSearches');
+    if (saved) {
+      setRecentSearches(JSON.parse(saved));
+    }
+  }, []);
 
   // Close results when clicking outside
   useEffect(() => {
@@ -56,105 +97,233 @@ export default function GoogleMapSearch({
   }, []);
 
   // Auto-complete search with debounce
+  // Works with both English and Bangla text
   useEffect(() => {
     const searchTimeout = setTimeout(() => {
-      if (query.trim().length < 2) {
+      const trimmedQuery = query.trim();
+      
+      // Check if query is empty or too short
+      // For Bangla, even 1 character can be meaningful
+      if (trimmedQuery.length === 0) {
         setResults([]);
         setShowResults(false);
         return;
       }
-
-      performSearch();
-    }, 200); // Faster response like Google
+      
+      // Allow shorter queries for better UX
+      if (trimmedQuery.length >= 1) {
+        performSearch();
+      }
+    }, 300); // Slightly slower to reduce API calls
 
     return () => clearTimeout(searchTimeout);
   }, [query, reports]);
 
+  // Auto-complete for "From" location in directions
+  useEffect(() => {
+    const searchTimeout = setTimeout(() => {
+      const trimmedQuery = fromLocation.trim();
+      
+      if (trimmedQuery.length === 0) {
+        setFromSuggestions([]);
+        return;
+      }
+      
+      if (trimmedQuery.length >= 2) {
+        searchLocationSuggestions(trimmedQuery, setFromSuggestions);
+      }
+    }, 300);
+
+    return () => clearTimeout(searchTimeout);
+  }, [fromLocation]);
+
+  // Auto-complete for "To" location in directions
+  useEffect(() => {
+    const searchTimeout = setTimeout(() => {
+      const trimmedQuery = toLocation.trim();
+      
+      if (trimmedQuery.length === 0) {
+        setToSuggestions([]);
+        return;
+      }
+      
+      if (trimmedQuery.length >= 2) {
+        searchLocationSuggestions(trimmedQuery, setToSuggestions);
+      }
+    }, 300);
+
+    return () => clearTimeout(searchTimeout);
+  }, [toLocation]);
+
+  // Search for location suggestions (for directions autocomplete)
+  const searchLocationSuggestions = async (
+    searchQuery: string,
+    setSuggestions: (suggestions: SearchResult[]) => void
+  ) => {
+    try {
+      const response = await fetch(
+        `https://nominatim.openstreetmap.org/search?` +
+        `format=json&` +
+        `q=${encodeURIComponent(searchQuery)}&` +
+        `limit=5&` +
+        `addressdetails=1&` +
+        `countrycodes=bd&` +
+        `accept-language=bn,en`,
+        {
+          headers: {
+            'Accept-Language': 'bn,en;q=0.9',
+          },
+        }
+      );
+
+      if (response.ok) {
+        const places = await response.json();
+        const suggestions = places.map((place: any) => ({
+          id: `place-${place.place_id}`,
+          name: place.name || place.display_name.split(',')[0],
+          displayName: place.display_name,
+          address: place.display_name,
+          lat: parseFloat(place.lat),
+          lon: parseFloat(place.lon),
+          type: "place" as const,
+        }));
+        setSuggestions(suggestions);
+      }
+    } catch (error) {
+      console.error("Error searching location suggestions:", error);
+    }
+  };
+
   const performSearch = async () => {
     setIsSearching(true);
     const searchResults: SearchResult[] = [];
+    const searchQuery = selectedCategory || query;
 
     // 1. Search through user reports (highest priority)
     const reportResults = reports
       .filter(
         (report) =>
-          report.title.toLowerCase().includes(query.toLowerCase()) ||
-          report.description.toLowerCase().includes(query.toLowerCase())
+          report.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+          report.description.toLowerCase().includes(searchQuery.toLowerCase())
       )
       .slice(0, 3)
-      .map((report) => ({
-        id: `report-${report.id}`,
-        name: report.title,
-        displayName: report.title,
-        address: report.description.substring(0, 60),
-        lat: report.latitude,
-        lon: report.longitude,
-        type: "report" as const,
-        category: "User Report",
-        icon: "📍",
-      }));
+      .map((report) => {
+        const distance = userLocation 
+          ? calculateDistance(userLocation[0], userLocation[1], report.latitude, report.longitude)
+          : undefined;
+        
+        return {
+          id: `report-${report.id}`,
+          name: report.title,
+          displayName: report.title,
+          address: report.description.substring(0, 60),
+          lat: report.latitude,
+          lon: report.longitude,
+          type: "report" as const,
+          category: "User Report",
+          icon: "📍",
+          distance,
+        };
+      });
 
     searchResults.push(...reportResults);
 
-    // 2. Search places using Advanced Nominatim (like Google)
+    // 2. Search places using Advanced Nominatim (Google Maps style)
+    // Support both English and Bangla searches
     try {
-      // Multiple search strategies for better results
-      const searches = [
-        // Primary search - structured
-        fetch(
-          `https://nominatim.openstreetmap.org/search?` +
-          `format=json&` +
-          `q=${encodeURIComponent(query)}&` +
-          `limit=10&` +
-          `addressdetails=1&` +
-          `extratags=1&` +
-          `namedetails=1&` +
-          `dedupe=1`
-        ),
-      ];
-
-      const responses = await Promise.all(searches);
-      const allPlaces = [];
-
-      for (const response of responses) {
-        if (response.ok) {
-          const places = await response.json();
-          allPlaces.push(...places);
+      const response = await fetch(
+        `https://nominatim.openstreetmap.org/search?` +
+        `format=json&` +
+        `q=${encodeURIComponent(searchQuery)}&` +
+        `limit=15&` +
+        `addressdetails=1&` +
+        `extratags=1&` +
+        `namedetails=1&` +
+        `dedupe=1&` +
+        `countrycodes=bd&` + // Focus on Bangladesh
+        `accept-language=bn,en`, // Support Bangla and English
+        {
+          headers: {
+            'Accept-Language': 'bn,en;q=0.9', // Bangla first, English as fallback
+          },
         }
-      }
+      );
 
-      // Remove duplicates and categorize
-      const seenIds = new Set();
-      const placeResults = allPlaces
-        .filter((place: any) => {
-          if (seenIds.has(place.place_id)) return false;
-          seenIds.add(place.place_id);
-          return true;
-        })
-        .slice(0, 12)
-        .map((place: any) => {
-          const category = getCategoryFromType(place.type, place.class);
-          return {
-            id: `place-${place.place_id}`,
-            name: place.name || place.display_name.split(',')[0],
-            displayName: place.display_name,
-            address: getFormattedAddress(place.address),
-            lat: parseFloat(place.lat),
-            lon: parseFloat(place.lon),
-            type: determineType(place) as any,
-            category,
-            icon: getIconForCategory(category),
-          };
-        });
-      
-      searchResults.push(...placeResults);
+      if (response.ok) {
+        const places = await response.json();
+
+        const placeResults = places
+          .slice(0, 15)
+          .map((place: any) => {
+            const category = getCategoryFromType(place.type, place.class);
+            const distance = userLocation 
+              ? calculateDistance(userLocation[0], userLocation[1], parseFloat(place.lat), parseFloat(place.lon))
+              : undefined;
+
+            const rating = generateMockRating(); // Mock rating (in real app, use Google Places API)
+            
+            return {
+              id: `place-${place.place_id}`,
+              name: place.name || place.display_name.split(',')[0],
+              displayName: place.display_name,
+              address: getFormattedAddress(place.address),
+              lat: parseFloat(place.lat),
+              lon: parseFloat(place.lon),
+              type: determineType(place) as any,
+              category,
+              icon: getIconForCategory(category),
+              distance,
+              rating: rating.rating,
+              reviews: rating.reviews,
+              openNow: Math.random() > 0.3, // Mock opening status
+              phone: place.extratags?.phone,
+              website: place.extratags?.website,
+            };
+          });
+        
+        searchResults.push(...placeResults);
+      }
     } catch (error) {
       console.error("Error searching places:", error);
+    }
+
+    // Sort by distance if user location available
+    if (userLocation) {
+      searchResults.sort((a, b) => {
+        const distA = parseFloat(a.distance || '999');
+        const distB = parseFloat(b.distance || '999');
+        return distA - distB;
+      });
     }
 
     setResults(searchResults);
     setIsSearching(false);
     setShowResults(true);
+  };
+
+  // Calculate distance between two coordinates (Haversine formula)
+  const calculateDistance = (lat1: number, lon1: number, lat2: number, lon2: number): string => {
+    const R = 6371; // Radius of Earth in km
+    const dLat = (lat2 - lat1) * Math.PI / 180;
+    const dLon = (lon2 - lon1) * Math.PI / 180;
+    const a = 
+      Math.sin(dLat/2) * Math.sin(dLat/2) +
+      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+      Math.sin(dLon/2) * Math.sin(dLon/2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+    const distance = R * c;
+    
+    if (distance < 1) {
+      return `${Math.round(distance * 1000)} m`;
+    }
+    return `${distance.toFixed(1)} km`;
+  };
+
+  // Generate mock rating (in production, use real API)
+  const generateMockRating = () => {
+    const rating = (Math.random() * 2 + 3).toFixed(1); // 3.0 - 5.0
+    const reviews = Math.floor(Math.random() * 500) + 10;
+    return { rating: parseFloat(rating), reviews };
   };
 
   const getCategoryFromType = (type: string, classType: string): string => {
@@ -201,6 +370,11 @@ export default function GoogleMapSearch({
   };
 
   const handleResultClick = (result: SearchResult) => {
+    // Save to recent searches (Google Maps feature)
+    const newRecent = [result, ...recentSearches.filter(r => r.id !== result.id)].slice(0, 10);
+    setRecentSearches(newRecent);
+    localStorage.setItem('recentSearches', JSON.stringify(newRecent));
+    
     // Google Maps-style zoom based on type
     let zoom = 17;
     if (result.type === 'report') zoom = 18;
@@ -210,6 +384,63 @@ export default function GoogleMapSearch({
     onLocationSelect(result.lat, result.lon, zoom);
     setShowResults(false);
     setQuery(result.name);
+  };
+
+  // Handle category quick search
+  const handleCategoryClick = (categoryQuery: string) => {
+    setSelectedCategory(categoryQuery);
+    setQuery(categoryQuery);
+    performSearch();
+  };
+
+  // Save to favorites
+  const handleSavePlace = (result: SearchResult, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (savedPlaces.find(p => p.id === result.id)) {
+      const newSaved = savedPlaces.filter(p => p.id !== result.id);
+      setSavedPlaces(newSaved);
+      localStorage.setItem('savedPlaces', JSON.stringify(newSaved));
+    } else {
+      const newSaved = [...savedPlaces, result];
+      setSavedPlaces(newSaved);
+      localStorage.setItem('savedPlaces', JSON.stringify(newSaved));
+    }
+  };
+
+  // Share location
+  const handleSharePlace = async (result: SearchResult, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const shareUrl = `https://www.openstreetmap.org/?mlat=${result.lat}&mlon=${result.lon}#map=17/${result.lat}/${result.lon}`;
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: result.name,
+          text: `${result.name} - ${result.address}`,
+          url: shareUrl,
+        });
+      } catch (err) {
+        console.log('Share cancelled');
+      }
+    } else {
+      navigator.clipboard.writeText(shareUrl);
+      alert('📋 Link copied to clipboard!');
+    }
+  };
+
+  // Render star rating
+  const renderStars = (rating: number) => {
+    const stars = [];
+    for (let i = 1; i <= 5; i++) {
+      stars.push(
+        <Star
+          key={i}
+          className={`w-3 h-3 ${
+            i <= rating ? 'fill-yellow-400 text-yellow-400' : 'text-gray-300'
+          }`}
+        />
+      );
+    }
+    return stars;
   };
 
   const handleClear = () => {
@@ -240,6 +471,63 @@ export default function GoogleMapSearch({
     setShowDirections(!showDirections);
   };
 
+  // Geocode location text to coordinates
+  const geocodeLocation = async (locationText: string): Promise<[number, number] | null> => {
+    try {
+      const response = await fetch(
+        `https://nominatim.openstreetmap.org/search?` +
+        `format=json&` +
+        `q=${encodeURIComponent(locationText)}&` +
+        `limit=1&` +
+        `countrycodes=bd&` +
+        `accept-language=bn,en`
+      );
+      
+      if (response.ok) {
+        const results = await response.json();
+        if (results.length > 0) {
+          return [parseFloat(results[0].lat), parseFloat(results[0].lon)];
+        }
+      }
+    } catch (error) {
+      console.error("Geocoding error:", error);
+    }
+    return null;
+  };
+
+  // Request directions between two locations
+  const handleGetDirections = async () => {
+    if (!fromLocation.trim() || !toLocation.trim()) {
+      alert('অনুগ্রহ করে শুরুর স্থান এবং গন্তব্য উভয়ই লিখুন / Please enter both starting point and destination');
+      return;
+    }
+
+    setIsSearching(true);
+    
+    const fromCoords = await geocodeLocation(fromLocation);
+    const toCoords = await geocodeLocation(toLocation);
+
+    setIsSearching(false);
+
+    if (!fromCoords) {
+      alert(`শুরুর স্থান খুঁজে পাওয়া যায়নি: "${fromLocation}" / Starting point not found: "${fromLocation}"`);
+      return;
+    }
+
+    if (!toCoords) {
+      alert(`গন্তব্য খুঁজে পাওয়া যায়নি: "${toLocation}" / Destination not found: "${toLocation}"`);
+      return;
+    }
+
+    // Call the directions request handler
+    if (onDirectionsRequest) {
+      onDirectionsRequest(fromCoords, toCoords);
+    }
+
+    // Close directions panel
+    setShowDirections(false);
+  };
+
   return (
     <div ref={searchRef} className="absolute top-4 left-4 z-[1000] w-full max-w-md">
       {/* Main Search Box - Google Maps Style */}
@@ -252,10 +540,17 @@ export default function GoogleMapSearch({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              onFocus={() => query.length >= 2 && setShowResults(true)}
-              placeholder="Search Google Maps"
+              onFocus={() => {
+                if (query.length >= 1) {
+                  setShowResults(true);
+                } else if (recentSearches.length > 0) {
+                  setShowResults(true);
+                }
+              }}
+              placeholder="গুগল ম্যাপ খুঁজুন / Search Google Maps"
               className="flex-1 outline-none text-sm placeholder-gray-400"
               autoComplete="off"
+              lang="bn" // Support Bangla input
             />
             {query && (
               <button
@@ -276,7 +571,7 @@ export default function GoogleMapSearch({
               >
                 <X className="w-5 h-5" />
               </button>
-              <span className="font-medium text-sm">Get Directions</span>
+              <span className="font-medium text-sm">দিকনির্দেশ পান / Get Directions</span>
             </div>
             
             <div className="flex items-center gap-2 p-2 bg-gray-50 rounded-md">
@@ -285,10 +580,60 @@ export default function GoogleMapSearch({
                 type="text"
                 value={fromLocation}
                 onChange={(e) => setFromLocation(e.target.value)}
-                placeholder="Choose starting point"
+                onFocus={() => {
+                  if (fromSuggestions.length > 0) {
+                    setShowFromSuggestions(true);
+                  }
+                }}
+                onBlur={() => {
+                  // Delay to allow click on suggestion
+                  setTimeout(() => setShowFromSuggestions(false), 200);
+                }}
+                placeholder="শুরুর স্থান / Starting point"
                 className="flex-1 bg-transparent outline-none text-sm"
+                autoComplete="off"
               />
+              {fromLocation && (
+                <button
+                  onClick={() => {
+                    setFromLocation("");
+                    setFromSuggestions([]);
+                  }}
+                  className="text-gray-400 hover:text-gray-600"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
             </div>
+
+            {/* From Location Suggestions Dropdown */}
+            {showFromSuggestions && fromSuggestions.length > 0 && (
+              <div className="bg-white border border-gray-200 rounded-md shadow-lg max-h-48 overflow-y-auto mt-1">
+                {fromSuggestions.map((suggestion) => (
+                  <button
+                    key={suggestion.id}
+                    onClick={() => {
+                      setFromLocation(suggestion.name);
+                      setShowFromSuggestions(false);
+                      setFromSuggestions([]);
+                    }}
+                    className="w-full p-2 hover:bg-gray-50 text-left border-b border-gray-100 last:border-b-0"
+                  >
+                    <div className="flex items-center gap-2">
+                      <MapPin className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-gray-900 truncate">
+                          {suggestion.name}
+                        </p>
+                        <p className="text-xs text-gray-500 truncate">
+                          {suggestion.address}
+                        </p>
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
             
             <div className="flex items-center gap-2 p-2 bg-gray-50 rounded-md">
               <div className="w-3 h-3 bg-red-500 rounded-full"></div>
@@ -296,21 +641,97 @@ export default function GoogleMapSearch({
                 type="text"
                 value={toLocation}
                 onChange={(e) => setToLocation(e.target.value)}
-                placeholder="Choose destination"
+                onFocus={() => {
+                  if (toSuggestions.length > 0) {
+                    setShowToSuggestions(true);
+                  }
+                }}
+                onBlur={() => {
+                  // Delay to allow click on suggestion
+                  setTimeout(() => setShowToSuggestions(false), 200);
+                }}
+                placeholder="গন্তব্য / Destination"
                 className="flex-1 bg-transparent outline-none text-sm"
+                autoComplete="off"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    handleGetDirections();
+                  }
+                }}
               />
+              {toLocation && (
+                <button
+                  onClick={() => {
+                    setToLocation("");
+                    setToSuggestions([]);
+                  }}
+                  className="text-gray-400 hover:text-gray-600"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
             </div>
+
+            {/* To Location Suggestions Dropdown */}
+            {showToSuggestions && toSuggestions.length > 0 && (
+              <div className="bg-white border border-gray-200 rounded-md shadow-lg max-h-48 overflow-y-auto mt-1">
+                {toSuggestions.map((suggestion) => (
+                  <button
+                    key={suggestion.id}
+                    onClick={() => {
+                      setToLocation(suggestion.name);
+                      setShowToSuggestions(false);
+                      setToSuggestions([]);
+                    }}
+                    className="w-full p-2 hover:bg-gray-50 text-left border-b border-gray-100 last:border-b-0"
+                  >
+                    <div className="flex items-center gap-2">
+                      <MapPin className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-gray-900 truncate">
+                          {suggestion.name}
+                        </p>
+                        <p className="text-xs text-gray-500 truncate">
+                          {suggestion.address}
+                        </p>
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Get Directions Button */}
+            <button
+              onClick={handleGetDirections}
+              disabled={!fromLocation.trim() || !toLocation.trim() || isSearching}
+              className={`w-full mt-2 py-2.5 px-4 rounded-lg font-medium text-sm transition-colors ${
+                fromLocation.trim() && toLocation.trim() && !isSearching
+                  ? 'bg-blue-600 text-white hover:bg-blue-700'
+                  : 'bg-gray-200 text-gray-400 cursor-not-allowed'
+              }`}
+            >
+              {isSearching ? (
+                <span className="flex items-center justify-center gap-2">
+                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                  খুঁজছি... / Searching...
+                </span>
+              ) : (
+                <span>দিকনির্দেশ পান / Get Directions</span>
+              )}
+            </button>
           </div>
         )}
 
         {/* Quick Actions - Google Maps Style */}
-        <div className="flex items-center gap-1 px-2 py-2 bg-gray-50 border-t border-gray-100 overflow-x-auto">
+        {!showDirections && (
+          <div className="flex items-center gap-1 px-2 py-2 bg-gray-50 border-t border-gray-100 overflow-x-auto">
           <button
             onClick={handleGetCurrentLocation}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-600 hover:bg-blue-50 rounded-full transition-colors whitespace-nowrap"
           >
             <Navigation className="w-3.5 h-3.5" />
-            <span>My Location</span>
+            <span>আমার অবস্থান</span>
           </button>
           
           <button
@@ -318,7 +739,7 @@ export default function GoogleMapSearch({
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-600 hover:bg-blue-50 rounded-full transition-colors whitespace-nowrap"
           >
             <ArrowRightLeft className="w-3.5 h-3.5" />
-            <span>Directions</span>
+            <span>দিকনির্দেশ</span>
           </button>
           
           {onMeasureDistance && (
@@ -327,48 +748,185 @@ export default function GoogleMapSearch({
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-600 hover:bg-blue-50 rounded-full transition-colors whitespace-nowrap"
             >
               <Ruler className="w-3.5 h-3.5" />
-              <span>Measure</span>
+              <span>মাপুন</span>
             </button>
           )}
-        </div>
+          </div>
+        )}
 
-        {/* Search Results - Google Maps Style */}
-        {showResults && results.length > 0 && !showDirections && (
+        {/* Category Quick Search - Google Maps Style */}
+        {!showDirections && (
+          <div className="flex items-center gap-1 px-2 py-2 bg-white border-t border-gray-100 overflow-x-auto">
+            {categories.map((cat) => (
+              <button
+                key={cat.query}
+                onClick={() => handleCategoryClick(cat.query)}
+                className={`flex flex-col items-center gap-1 px-3 py-2 rounded-lg transition-colors whitespace-nowrap ${
+                  selectedCategory === cat.query
+                    ? 'bg-blue-50 text-blue-600'
+                    : 'hover:bg-gray-50 text-gray-700'
+                }`}
+              >
+                <span className="text-lg">{cat.icon}</span>
+                <span className="text-xs font-medium">{cat.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Recent Searches - Google Maps Style */}
+        {!showDirections && !query && recentSearches.length > 0 && showResults && (
+          <div className="max-h-96 overflow-y-auto">
+            <div className="px-3 py-2 bg-gray-50 border-b border-gray-100">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-gray-600">সাম্প্রতিক / Recent</span>
+                <button
+                  onClick={() => {
+                    setRecentSearches([]);
+                    localStorage.removeItem('recentSearches');
+                  }}
+                  className="text-xs text-blue-600 hover:underline"
+                >
+                  সব মুছুন / Clear all
+                </button>
+              </div>
+            </div>
+            {recentSearches.slice(0, 5).map((recent) => (
+              <button
+                key={recent.id}
+                onClick={() => handleResultClick(recent)}
+                className="w-full p-3 hover:bg-gray-50 transition-colors text-left border-b border-gray-100 last:border-b-0"
+              >
+                <div className="flex items-center gap-3">
+                  <Clock className="w-5 h-5 text-gray-400 flex-shrink-0" />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium text-gray-900 truncate">
+                      {recent.name}
+                    </p>
+                    <p className="text-xs text-gray-400 truncate">
+                      {recent.address}
+                    </p>
+                  </div>
+                  {recent.distance && (
+                    <span className="text-xs text-gray-500 flex-shrink-0">
+                      {recent.distance}
+                    </span>
+                  )}
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Search Results - Google Maps Style with Ratings & Distance */}
+        {showResults && results.length > 0 && !showDirections && query && (
           <div className="max-h-96 overflow-y-auto">
             {results.map((result, index) => (
-              <button
+              <div
                 key={result.id}
                 onClick={() => handleResultClick(result)}
-                className="w-full p-3 hover:bg-gray-50 transition-colors text-left border-b border-gray-100 last:border-b-0"
+                className="w-full p-3 hover:bg-gray-50 transition-colors cursor-pointer border-b border-gray-100 last:border-b-0"
               >
                 <div className="flex items-start gap-3">
                   <div className="w-10 h-10 rounded-full bg-gray-100 flex items-center justify-center flex-shrink-0 text-lg">
                     {result.icon}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-gray-900 truncate">
-                      {result.name}
-                    </p>
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-sm font-medium text-gray-900">
+                        {result.name}
+                      </p>
+                      {result.distance && (
+                        <span className="text-xs text-gray-500 flex-shrink-0 font-medium">
+                          {result.distance}
+                        </span>
+                      )}
+                    </div>
+                    
+                    {/* Rating & Reviews - Google Maps Style */}
+                    {result.rating && result.reviews && (
+                      <div className="flex items-center gap-1.5 mt-1">
+                        <span className="text-xs font-medium text-gray-700">
+                          {result.rating.toFixed(1)}
+                        </span>
+                        <div className="flex items-center gap-0.5">
+                          {renderStars(Math.round(result.rating))}
+                        </div>
+                        <span className="text-xs text-gray-500">
+                          ({result.reviews})
+                        </span>
+                      </div>
+                    )}
+                    
+                    {/* Category */}
                     {result.category && (
                       <p className="text-xs text-gray-500 mt-0.5">
                         {result.category}
+                        {result.openNow !== undefined && (
+                          <span className={`ml-2 ${result.openNow ? 'text-green-600' : 'text-red-600'}`}>
+                            • {result.openNow ? 'Open' : 'Closed'}
+                          </span>
+                        )}
                       </p>
                     )}
+                    
+                    {/* Address */}
                     {result.address && (
                       <p className="text-xs text-gray-400 mt-1 line-clamp-1">
                         {result.address}
                       </p>
                     )}
+                    
+                    {/* Action Buttons - Google Maps Style */}
+                    <div className="flex items-center gap-3 mt-2">
+                      {result.phone && (
+                        <a
+                          href={`tel:${result.phone}`}
+                          onClick={(e) => e.stopPropagation()}
+                          className="flex items-center gap-1 text-xs text-blue-600 hover:underline"
+                        >
+                          <Phone className="w-3 h-3" />
+                          Call
+                        </a>
+                      )}
+                      {result.website && (
+                        <a
+                          href={result.website}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="flex items-center gap-1 text-xs text-blue-600 hover:underline"
+                        >
+                          <Globe className="w-3 h-3" />
+                          Website
+                        </a>
+                      )}
+                      <button
+                        onClick={(e) => handleSavePlace(result, e)}
+                        className="flex items-center gap-1 text-xs text-blue-600 hover:underline"
+                      >
+                        <Bookmark 
+                          className={`w-3 h-3 ${savedPlaces.find(p => p.id === result.id) ? 'fill-blue-600' : ''}`}
+                        />
+                        {savedPlaces.find(p => p.id === result.id) ? 'Saved' : 'Save'}
+                      </button>
+                      <button
+                        onClick={(e) => handleSharePlace(result, e)}
+                        className="flex items-center gap-1 text-xs text-blue-600 hover:underline"
+                      >
+                        <Share2 className="w-3 h-3" />
+                        Share
+                      </button>
+                    </div>
                   </div>
-                  <div className="text-xs text-gray-400 flex-shrink-0">
-                    {result.type === "report" && (
-                      <span className="px-2 py-0.5 bg-red-100 text-red-600 rounded-full text-xs">
-                        Report
-                      </span>
-                    )}
-                  </div>
+                  
+                  {result.type === "report" && (
+                    <span className="px-2 py-0.5 bg-red-100 text-red-600 rounded-full text-xs flex-shrink-0">
+                      রিপোর্ট / Report
+                    </span>
+                  )}
                 </div>
-              </button>
+              </div>
             ))}
           </div>
         )}
@@ -377,22 +935,48 @@ export default function GoogleMapSearch({
         {isSearching && (
           <div className="p-4 text-center">
             <div className="inline-block h-5 w-5 animate-spin rounded-full border-2 border-blue-600 border-t-transparent"></div>
-            <p className="text-xs text-gray-500 mt-2">Searching...</p>
+            <p className="text-xs text-gray-500 mt-2">খুঁজছি... / Searching...</p>
           </div>
         )}
 
         {/* No Results */}
-        {showResults && !isSearching && results.length === 0 && query.length >=  2 && (
+        {showResults && !isSearching && results.length === 0 && query.length >= 1 && (
           <div className="p-4 text-center text-sm text-gray-500">
-            No results found for "{query}"
+            <p className="mb-1">কোন ফলাফল পাওয়া যায়নি</p>
+            <p>No results found for "{query}"</p>
           </div>
         )}
       </div>
 
-      {/* Search Tips - Google Style */}
-      {query.length === 0 && !showDirections && (
-        <div className="mt-2 text-xs text-gray-500 px-2">
-          Try: "Restaurant near me", "Dhanmondi ATM", "Gulshan Lake"
+      {/* Search Tips & Saved Places - Google Style */}
+      {!showDirections && !showResults && (
+        <div className="mt-2">
+          {savedPlaces.length > 0 && (
+            <div className="bg-white rounded-lg shadow-md p-3 mb-2">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-semibold text-gray-700 flex items-center gap-1">
+                  <Bookmark className="w-3.5 h-3.5" />
+                  সংরক্ষিত জায়গা / Saved Places
+                </span>
+              </div>
+              <div className="space-y-1">
+                {savedPlaces.slice(0, 3).map((place) => (
+                  <button
+                    key={place.id}
+                    onClick={() => handleResultClick(place)}
+                    className="w-full text-left px-2 py-1.5 hover:bg-gray-50 rounded text-xs text-gray-700 flex items-center gap-2"
+                  >
+                    <span>{place.icon}</span>
+                    <span className="truncate">{place.name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="text-xs text-gray-500 px-2 space-y-1">
+            <p>👉 বাংলা: "ধনমন্দি রেস্টুরেন্ট", "গুলশান এটিএম", "হাসপাতাল"</p>
+            <p>👉 English: "Restaurant near me", "Dhanmondi ATM", "Gulshan Lake"</p>
+          </div>
         </div>
       )}
     </div>
