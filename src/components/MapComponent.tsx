@@ -1,12 +1,12 @@
 'use client';
 
 import { useEffect, useState, useRef } from 'react';
-import { MapContainer, TileLayer, Marker, Popup, useMapEvents, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Popup, useMapEvents, useMap, LayersControl, Polyline, Circle } from 'react-leaflet';
 import { Icon } from 'leaflet';
 import type { LatLngExpression } from 'leaflet';
-import { MapPin, AlertTriangle, Droplets, Store, X } from 'lucide-react';
+import { MapPin, AlertTriangle, Droplets, Store, X, Navigation, Satellite, Map as MapIcon, Layers as LayersIcon } from 'lucide-react';
 import type { Report, ReportType } from '@/lib/database.types';
-import MapSearch from './MapSearch';
+import GoogleMapSearch from './GoogleMapSearch';
 import 'leaflet/dist/leaflet.css';
 
 interface MapComponentProps {
@@ -202,7 +202,7 @@ function ReportModal({
 export default function MapComponent({ reports, onAddReport }: MapComponentProps) {
   const [userLocation, setUserLocation] = useState<LatLngExpression>([23.8103, 90.4125]); // Default: Dhaka
   const [mapCenter, setMapCenter] = useState<LatLngExpression>([23.8103, 90.4125]);
-  const [mapZoom, setMapZoom] = useState(13);
+  const [mapZoom, setMapZoom] = useState(15);
   const [isAddingReport, setIsAddingReport] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [selectedCoordinates, setSelectedCoordinates] = useState<{ lat: number; lng: number } | null>(null);
@@ -231,7 +231,7 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
     }
   }, []);
 
-  const handleLocationSelect = (lat: number, lng: number, zoom: number = 15) => {
+  const handleLocationSelect = (lat: number, lng: number, zoom: number = 17) => {
     setMapCenter([lat, lng]);
     setMapZoom(zoom);
   };
@@ -292,15 +292,83 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
     <div className="relative w-full h-screen">
       <MapContainer
         center={userLocation}
-        zoom={13}
+        zoom={15}
         className="w-full h-full"
         zoomControl={true}
         scrollWheelZoom={true}
+        minZoom={3}
+        maxZoom={20}
       >
-        <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-        />
+        <LayersControl position="topright">
+          {/* Standard Map View */}
+          <LayersControl.BaseLayer checked name="🗺️ Map View">
+            <TileLayer
+              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+              url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+              maxZoom={20}
+              maxNativeZoom={19}
+            />
+          </LayersControl.BaseLayer>
+
+          {/* Satellite View - Google Maps Style */}
+          <LayersControl.BaseLayer name="🛰️ Satellite">
+            <TileLayer
+              attribution='&copy; <a href="https://www.esri.com">Esri</a>'
+              url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+              maxZoom={20}
+              maxNativeZoom={19}
+            />
+          </LayersControl.BaseLayer>
+
+          {/* Hybrid View - Satellite with Labels */}
+          <LayersControl.BaseLayer name="🌍 Hybrid">\n            <TileLayer
+              attribution='&copy; <a href="https://www.esri.com">Esri</a>'
+              url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+              maxZoom={20}
+              maxNativeZoom={19}
+            />
+            <TileLayer
+              url="https://{s}.basemaps.cartocdn.com/only-labels/{z}/{x}/{y}.png"
+              maxZoom={20}
+            />
+          </LayersControl.BaseLayer>
+
+          {/* Terrain View */}
+          <LayersControl.BaseLayer name="⛰️ Terrain">
+            <TileLayer
+              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://opentopomap.org">OpenTopoMap</a>'
+              url="https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png"
+              maxZoom={17}
+            />
+          </LayersControl.BaseLayer>
+
+          {/* Dark Mode - Google Maps Dark Theme */}
+          <LayersControl.BaseLayer name="🌙 Dark Mode">
+            <TileLayer
+              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+              url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png"
+              maxZoom={20}
+            />
+          </LayersControl.BaseLayer>
+
+          {/* Detailed Streets - All Alleys Visible */}
+          <LayersControl.BaseLayer name="🛣️ Detailed Streets">
+            <TileLayer
+              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://www.hotosm.org/">HOT</a>'
+              url="https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png"
+              maxZoom={20}
+              maxNativeZoom={19}
+            />
+          </LayersControl.BaseLayer>
+
+          {/* Traffic Overlay (if available) */}
+          <LayersControl.Overlay name="🚦 Traffic">
+            <TileLayer
+              url=""
+              opacity={0.6}
+            />
+          </LayersControl.Overlay>
+        </LayersControl>
 
         <MapController center={mapCenter} zoom={mapZoom} />
         <MapClickHandler isAddingReport={isAddingReport} onMapClick={handleMapClick} />
@@ -330,7 +398,7 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
         ))}
       </MapContainer>
 
-      <MapSearch reports={reports} onLocationSelect={handleLocationSelect} />
+      <GoogleMapSearch reports={reports} onLocationSelect={handleLocationSelect} />
       <AddReportButton onClick={handleAddReportClick} />
 
       {isAddingReport && (

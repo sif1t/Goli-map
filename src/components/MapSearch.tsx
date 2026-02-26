@@ -75,11 +75,17 @@ export default function MapSearch({ reports, onLocationSelect }: MapSearchProps)
     searchResults.push(...reportResults);
 
     // Search places using OpenStreetMap Nominatim
+    // Include detailed search parameters to find alleys, lanes, and small streets
     try {
       const response = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(
-          query
-        )}&limit=5&countrycodes=bd` // BD for Bangladesh, remove or change as needed
+        `https://nominatim.openstreetmap.org/search?` +
+        `format=json&` +
+        `q=${encodeURIComponent(query)}&` +
+        `limit=8&` +
+        `countrycodes=bd&` + // BD for Bangladesh, remove or change as needed
+        `addressdetails=1&` +
+        `extratags=1&` +
+        `namedetails=1`
       );
 
       if (response.ok) {
@@ -104,7 +110,8 @@ export default function MapSearch({ reports, onLocationSelect }: MapSearchProps)
   };
 
   const handleResultClick = (result: SearchResult) => {
-    onLocationSelect(result.lat, result.lon, result.type === "report" ? 17 : 15);
+    // Zoom in more for better alley visibility
+    onLocationSelect(result.lat, result.lon, result.type === "report" ? 18 : 17);
     setShowResults(false);
     setQuery("");
   };
@@ -119,7 +126,8 @@ export default function MapSearch({ reports, onLocationSelect }: MapSearchProps)
     if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         (position) => {
-          onLocationSelect(position.coords.latitude, position.coords.longitude, 15);
+          // Zoom to level 17 to see all alleys in current area
+          onLocationSelect(position.coords.latitude, position.coords.longitude, 17);
           setQuery("");
           setShowResults(false);
         },
