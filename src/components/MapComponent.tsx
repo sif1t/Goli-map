@@ -4,11 +4,22 @@ import { useEffect, useState, useRef } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, useMapEvents, useMap, LayersControl, Polyline, Circle } from 'react-leaflet';
 import { Icon } from 'leaflet';
 import type { LatLngExpression } from 'leaflet';
-import { MapPin, AlertTriangle, Droplets, Store, X, Navigation, Satellite, Map as MapIcon, Layers as LayersIcon, Camera } from 'lucide-react';
+import { MapPin, AlertTriangle, Droplets, Store, X, Navigation, Satellite, Map as MapIcon, Layers as LayersIcon, Camera, ArrowUp, ArrowUpRight, ArrowRight, ArrowDownRight, ArrowDown, ArrowDownLeft, ArrowLeft, ArrowUpLeft, RotateCw } from 'lucide-react';
 import type { Report, ReportType } from '@/lib/database.types';
 import GoogleMapSearch from './GoogleMapSearch';
 import StreetView from './StreetView';
 import 'leaflet/dist/leaflet.css';
+
+// Route step type for turn-by-turn navigation
+interface RouteStep {
+  instruction: string;
+  distance: number; // in meters
+  duration: number; // in seconds
+  maneuverType: string; // 'turn', 'new name', 'depart', 'arrive', etc.
+  maneuverModifier?: string; // 'left', 'right', 'straight', etc.
+  name: string; // street name
+  location: [number, number]; // [lat, lng]
+}
 
 interface MapComponentProps {
   reports: Report[];
@@ -258,6 +269,11 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
   const [totalRouteDistance, setTotalRouteDistance] = useState<number>(0); // in meters
   const [totalRouteTime, setTotalRouteTime] = useState<number>(0); // in seconds
   const navigationWatchId = useRef<number | null>(null);
+  
+  // Turn-by-turn navigation states
+  const [routeSteps, setRouteSteps] = useState<RouteStep[]>([]);
+  const [currentStepIndex, setCurrentStepIndex] = useState<number>(0);
+  const [distanceToNextTurn, setDistanceToNextTurn] = useState<number>(0); // in meters
 
   useEffect(() => {
     // Ensure component is fully mounted before initializing map
@@ -339,6 +355,30 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
         setRemainingDistance(route.distance);
         setRemainingTime(route.duration);
         setDistanceTraveled(0);
+        
+        // Parse turn-by-turn steps from OSRM response
+        const steps: RouteStep[] = [];
+        if (route.legs && route.legs.length > 0) {
+          route.legs.forEach((leg: any) => {
+            if (leg.steps && leg.steps.length > 0) {
+              leg.steps.forEach((step: any) => {
+                const instruction = step.maneuver?.instruction || step.name || 'Continue';
+                steps.push({
+                  instruction: instruction,
+                  distance: step.distance || 0,
+                  duration: step.duration || 0,
+                  maneuverType: step.maneuver?.type || 'turn',
+                  maneuverModifier: step.maneuver?.modifier,
+                  name: step.name || 'Unnamed road',
+                  location: [step.maneuver?.location[1] || from[0], step.maneuver?.location[0] || from[1]]
+                });
+              });
+            }
+          });
+        }
+        setRouteSteps(steps);
+        setCurrentStepIndex(0);
+        setDistanceToNextTurn(steps[0]?.distance || 0);
 
         // Fit map to show entire route
         setMapCenter(from as LatLngExpression);
@@ -359,11 +399,53 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
     setRouteInfo(null);
     setRouteStart(null);
     setRouteEnd(null);
+    setRouteSteps([]);
+    setCurrentStepIndex(0);
+    setDistanceToNextTurn(0);
     
     // Stop navigation if active
     if (isNavigating) {
       stopNavigation();
     }
+  };
+  
+  // Get turn icon based on maneuver type
+  const getTurnIcon = (maneuverType?: string, modifier?: string) => {
+    if (!modifier && !maneuverType) return <ArrowUp className="w-8 h-8" />;
+    
+    const iconClass = "w-8 h-8";
+    
+    if (maneuverType === 'arrive') return <MapPin className={iconClass} />;
+    if (maneuverType === 'depart') return <Navigation className={iconClass} />;
+    if (maneuverType === 'roundabout') return <RotateCw className={iconClass} />;
+    
+    switch (modifier?.toLowerCase()) {
+      case 'straight':
+      case 'continue':
+        return <ArrowUp className={iconClass} />;
+      case 'slight right':
+      case 'sharp right':
+        return <ArrowUpRight className={iconClass} />;
+      case 'right':
+        return <ArrowRight className={iconClass} />;
+      case 'slight left':
+      case 'sharp left':
+        return <ArrowUpLeft className={iconClass} />;
+      case 'left':
+        return <ArrowLeft className={iconClass} />;
+      case 'uturn':
+        return <ArrowDown className={iconClass} />;
+      default:
+        return <ArrowUp className={iconClass} />;
+    }
+  };
+  
+  // Format distance for display
+  const formatDistance = (meters: number): string => {
+    if (meters < 1000) {
+      return `${Math.round(meters)} m`;
+    }
+    return `${(meters / 1000).toFixed(1)} km`;
   };
 
   // Start live navigation
@@ -393,6 +475,44 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
             const start: [number, number] = [routeStart[0] as number, routeStart[1] as number];
             const traveled = calculateDistance(start[0], start[1], currentPos[0], currentPos[1]);
             setDistanceTraveled(traveled);
+          }
+          
+          // Update current step based on location
+          if (routeSteps.length > 0) {
+            // Find closest upcoming step
+            let closestStepIndex = currentStepIndex;
+            let minDistance = Infinity;
+            
+            for (let i = currentStepIndex; i < routeSteps.length; i++) {
+              const step = routeSteps[i];
+              const distToStep = calculateDistance(
+                currentPos[0], currentPos[1],
+                step.location[0], step.location[1]
+              );
+              
+              // If we're within 30m of a step, move to next step
+              if (distToStep < 30 && i < routeSteps.length - 1) {
+                closestStepIndex = i + 1;
+                break;
+              }
+              
+              if (distToStep < minDistance) {
+                minDistance = distToStep;
+                closestStepIndex = i;
+              }
+            }
+            
+            setCurrentStepIndex(closestStepIndex);
+            
+            // Calculate distance to next turn
+            if (closestStepIndex < routeSteps.length) {
+              const nextStep = routeSteps[closestStepIndex];
+              const distToTurn = calculateDistance(
+                currentPos[0], currentPos[1],
+                nextStep.location[0], nextStep.location[1]
+              );
+              setDistanceToNextTurn(distToTurn);
+            }
           }
           
           // Estimate remaining time based on current speed or average speed
@@ -749,6 +869,67 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
           {isNavigating ? (
             // Active Navigation View
             <div className="bg-gradient-to-r from-blue-600 to-blue-700">
+              {/* Turn-by-Turn Instruction - Google Maps Style */}
+              {routeSteps.length > 0 && currentStepIndex < routeSteps.length && (
+                <div className="bg-white border-b-4 border-blue-500 turn-instruction">
+                  {/* Current Instruction */}
+                  <div className="p-6 pb-4">
+                    <div className="flex items-start gap-4">
+                      {/* Turn Icon */}
+                      <div className="flex-shrink-0 mt-1 text-blue-600 turn-icon-active">
+                        {getTurnIcon(
+                          routeSteps[currentStepIndex].maneuverType,
+                          routeSteps[currentStepIndex].maneuverModifier
+                        )}
+                      </div>
+                      
+                      {/* Instruction Details */}
+                      <div className="flex-1 min-w-0">
+                        {/* Distance to Next Turn - Large */}
+                        <div className="text-3xl font-bold text-gray-900 mb-1 distance-changing">
+                          {formatDistance(distanceToNextTurn)}
+                        </div>
+                        
+                        {/* Street Name / Instruction */}
+                        <div className="text-lg font-semibold text-gray-800 truncate">
+                          {routeSteps[currentStepIndex].name}
+                        </div>
+                        
+                        {/* Maneuver Instruction */}
+                        {routeSteps[currentStepIndex].instruction && (
+                          <div className="text-sm text-gray-600 mt-1">
+                            {routeSteps[currentStepIndex].instruction}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  
+                  {/* Next Turn Preview */}
+                  {currentStepIndex + 1 < routeSteps.length && (
+                    <div className="px-6 pb-4 pt-2 border-t border-gray-100 next-turn-preview">
+                      <div className="flex items-center gap-3 text-gray-600">
+                        <div className="text-xs font-medium text-gray-500">THEN</div>
+                        <div className="flex-shrink-0 scale-75">
+                          {getTurnIcon(
+                            routeSteps[currentStepIndex + 1].maneuverType,
+                            routeSteps[currentStepIndex + 1].maneuverModifier
+                          )}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="text-sm font-medium text-gray-700 truncate">
+                            {routeSteps[currentStepIndex + 1].name}
+                          </div>
+                          <div className="text-xs text-gray-500">
+                            in {formatDistance(routeSteps[currentStepIndex + 1].distance)}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+              
               {/* ETA Header */}
               <div className="p-6 text-white">
                 <div className="flex items-end justify-between mb-3">
@@ -852,6 +1033,28 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
                     <X className="w-5 h-5" />
                   </button>
                 </div>
+                
+                {/* First Step Preview */}
+                {routeSteps.length > 0 && (
+                  <div className="mb-3 p-3 bg-gradient-to-r from-blue-50 to-indigo-50 rounded-lg border border-blue-200">
+                    <div className="flex items-center gap-3">
+                      <div className="text-blue-600 flex-shrink-0">
+                        {getTurnIcon(routeSteps[0].maneuverType, routeSteps[0].maneuverModifier)}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-xs font-medium text-blue-600 mb-1">FIRST STEP</div>
+                        <div className="font-semibold text-gray-800 truncate">
+                          {routeSteps[0].name}
+                        </div>
+                        {routeSteps[0].instruction && (
+                          <div className="text-xs text-gray-600 mt-1">
+                            {routeSteps[0].instruction}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
                 
                 <div className="flex items-center gap-2 text-xs text-gray-600 mb-3 p-2 bg-blue-50 rounded-lg">
                   <span>🟢</span>

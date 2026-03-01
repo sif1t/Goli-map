@@ -130,3 +130,70 @@ body {
 .speed-active {
     animation: speed-glow 2s ease-in-out infinite;
 }
+
+/* Turn instruction animations */
+@keyframes instruction-slide-in {
+    from {
+        transform: translateY(-20px);
+        opacity: 0;
+    }
+
+    to {
+        transform: translateY(0);
+        opacity: 1;
+    }
+}
+
+@keyframes distance-highlight {
+
+    0%,
+    100% {
+        color: #111827;
+    }
+
+    50% {
+        color: #2563eb;
+        transform: scale(1.02);
+    }
+}
+
+@keyframes turn-icon-bounce {
+
+    0%,
+    100% {
+        transform: scale(1);
+    }
+
+    50% {
+        transform: scale(1.1);
+    }
+}
+
+.turn-instruction {
+    animation: instruction-slide-in 0.4s ease-out;
+}
+
+.distance-changing {
+    animation: distance-highlight 0.3s ease-in-out;
+}
+
+.turn-icon-active {
+    animation: turn-icon-bounce 0.6s ease-in-out;
+}
+
+/* Next turn preview fade */
+@keyframes next-preview-fade {
+    from {
+        opacity: 0;
+        transform: translateX(-10px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+
+.next-turn-preview {
+    animation: next-preview-fade 0.3s ease-out;
+}
