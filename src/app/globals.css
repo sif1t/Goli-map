@@ -34,3 +34,34 @@ body {
 .leaflet-popup-content {
     margin: 0;
 }
+
+/* User location marker pulse animation - Google Maps style */
+@keyframes pulse-blue {
+    0% {
+        box-shadow: 0 0 0 0 rgba(66, 133, 244, 0.7);
+    }
+
+    50% {
+        box-shadow: 0 0 0 10px rgba(66, 133, 244, 0);
+    }
+
+    100% {
+        box-shadow: 0 0 0 0 rgba(66, 133, 244, 0);
+    }
+}
+
+.user-location-marker {
+    animation: pulse-blue 2s infinite;
+    border-radius: 50%;
+}
+
+/* Accuracy circle animation */
+@keyframes fade-in {
+    from {
+        opacity: 0;
+    }
+
+    to {
+        opacity: 0.1;
+    }
+}

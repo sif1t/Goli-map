@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { Search, X, Navigation, ArrowRightLeft, Ruler, Clock, Star, MapPin as PinIcon, MapPin, Phone, Globe, Heart, Share2, Bookmark } from "lucide-react";
+import { Search, X, Navigation, ArrowRightLeft, Ruler, Clock, Star, MapPin as PinIcon, MapPin, Phone, Globe, Heart, Share2, Bookmark, Camera } from "lucide-react";
 import type { Report } from "@/lib/database.types";
 
 interface SearchResult {
@@ -27,6 +27,7 @@ interface MapSearchProps {
   onLocationSelect: (lat: number, lng: number, zoom?: number) => void;
   onDirectionsRequest?: (from: [number, number], to: [number, number]) => void;
   onMeasureDistance?: () => void;
+  onStreetView?: (lat: number, lng: number, locationName?: string) => void;
 }
 
 export default function GoogleMapSearch({
@@ -34,6 +35,7 @@ export default function GoogleMapSearch({
   onLocationSelect,
   onDirectionsRequest,
   onMeasureDistance,
+  onStreetView,
 }: MapSearchProps) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
@@ -71,8 +73,21 @@ export default function GoogleMapSearch({
         (position) => {
           setUserLocation([position.coords.latitude, position.coords.longitude]);
         },
-        (error) => console.error("Location error:", error)
+        (error) => {
+          console.error("Location error:", error);
+          // Silently fail - user can still search for locations
+          // Set default to Dhaka, Bangladesh
+          setUserLocation([23.8103, 90.4125]);
+        },
+        {
+          enableHighAccuracy: false,
+          timeout: 5000,
+          maximumAge: 300000 // 5 minutes
+        }
       );
+    } else {
+      // Default to Dhaka if geolocation not supported
+      setUserLocation([23.8103, 90.4125]);
     }
   }, []);
 
@@ -410,26 +425,93 @@ export default function GoogleMapSearch({
     setShowResults(false);
   };
 
-  const handleGetCurrentLocation = () => {
+  const handleGetCurrentLocation = async () => {
     if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
-        (position) => {
+        async (position) => {
           onLocationSelect(position.coords.latitude, position.coords.longitude, 17);
-          setQuery("Your Location");
+          const locationName = await reverseGeocode(position.coords.latitude, position.coords.longitude);
+          setQuery(locationName || "আমার অবস্থান / Your Location");
           setShowResults(false);
         },
         (error) => {
           console.error("Error getting location:", error);
-          alert("Unable to get your location. Please enable location services.");
+          
+          // Simple, unified error message for all cases
+          const errorMessage = 
+            "অবস্থান পাওয়া যাচ্ছে না / Unable to get your location.\n\n" +
+            "📍 Please search for your location using the search bar.\n" +
+            "📍 সার্চ বার ব্যবহার করে আপনার অবস্থান খুঁজুন।\n\n" +
+            (error.code === error.PERMISSION_DENIED ? 
+              "💡 Tip: Allow location permission in browser settings.\n💡 টিপ: ব্রাউজার সেটিংসে অবস্থান অনুমতি দিন।" : 
+              "💡 Tip: You can search for any address or landmark.\n💡 টিপ: আপনি যেকোনো ঠিকানা বা স্থান খুঁজতে পারেন।"
+            );
+          
+          alert(errorMessage);
+        },
+        {
+          enableHighAccuracy: true,
+          timeout: 10000,
+          maximumAge: 0
         }
       );
     } else {
-      alert("Geolocation is not supported by your browser.");
+      alert("আপনার ব্রাউজার জিওলোকেশন সাপোর্ট করে না / Geolocation is not supported by your browser.\n\n📍 Please use the search bar instead.");
     }
   };
 
-  const handleShowDirections = () => {
+  const handleShowDirections = async () => {
+    if (!showDirections) {
+      // Opening directions - set user's current location as starting point
+      if (userLocation && !fromLocation) {
+        const locationName = await reverseGeocode(userLocation[0], userLocation[1]);
+        if (locationName) {
+          setFromLocation(locationName);
+        } else {
+          setFromLocation('আমার অবস্থান / My Location');
+        }
+      }
+    }
     setShowDirections(!showDirections);
+  };
+
+  // Reverse geocode: convert coordinates to place name
+  const reverseGeocode = async (lat: number, lon: number): Promise<string | null> => {
+    try {
+      const response = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?` +
+        `format=json&` +
+        `lat=${lat}&` +
+        `lon=${lon}&` +
+        `zoom=16&` +
+        `addressdetails=1&` +
+        `accept-language=bn,en`
+      );
+
+      if (response.ok) {
+        const result = await response.json();
+        // Try to get a meaningful location name
+        if (result.name) {
+          return result.name;
+        } else if (result.address) {
+          const addr = result.address;
+          // Build a readable address
+          const parts = [];
+          if (addr.road) parts.push(addr.road);
+          if (addr.suburb) parts.push(addr.suburb);
+          if (addr.city || addr.town || addr.village) {
+            parts.push(addr.city || addr.town || addr.village);
+          }
+          if (parts.length > 0) {
+            return parts.join(', ');
+          }
+        }
+        return result.display_name?.split(',').slice(0, 2).join(',') || null;
+      }
+    } catch (error) {
+      console.error('Reverse geocoding error:', error);
+    }
+    return null;
   };
 
   // Autocomplete search for location suggestions
@@ -504,7 +586,20 @@ export default function GoogleMapSearch({
 
     setIsSearching(true);
     
-    const fromCoords = await geocodeLocation(fromLocation);
+    // Check if "from" location is user's current location
+    let fromCoords: [number, number] | null = null;
+    if (fromLocation.includes('আমার অবস্থান') || fromLocation.includes('My Location')) {
+      if (userLocation) {
+        fromCoords = userLocation;
+      } else {
+        alert('আপনার অবস্থান পাওয়া যাচ্ছে না / Your location is not available');
+        setIsSearching(false);
+        return;
+      }
+    } else {
+      fromCoords = await geocodeLocation(fromLocation);
+    }
+    
     const toCoords = await geocodeLocation(toLocation);
 
     setIsSearching(false);
@@ -593,6 +688,18 @@ export default function GoogleMapSearch({
                 className="flex-1 bg-transparent outline-none text-sm"
                 autoComplete="off"
               />
+              {!fromLocation && userLocation && (
+                <button
+                  onClick={async () => {
+                    const locationName = await reverseGeocode(userLocation[0], userLocation[1]);
+                    setFromLocation(locationName || 'আমার অবস্থান / My Location');
+                  }}
+                  className="text-blue-600 hover:text-blue-700 flex items-center gap-1"
+                  title="আমার অবস্থান ব্যবহার করুন / Use my location"
+                >
+                  <Navigation className="w-4 h-4" />
+                </button>
+              )}
               {fromLocation && (
                 <button
                   onClick={() => {
@@ -749,6 +856,16 @@ export default function GoogleMapSearch({
             >
               <Ruler className="w-3.5 h-3.5" />
               <span>মাপুন</span>
+            </button>
+          )}
+          
+          {onStreetView && userLocation && (
+            <button
+              onClick={() => onStreetView(userLocation[0], userLocation[1], "Current Location")}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-green-600 hover:bg-green-50 rounded-full transition-colors whitespace-nowrap"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>রাস্তার দৃশ্য</span>
             </button>
           )}
           </div>
@@ -917,6 +1034,19 @@ export default function GoogleMapSearch({
                         <Share2 className="w-3 h-3" />
                         Share
                       </button>
+                      {onStreetView && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onStreetView(result.lat, result.lon, result.displayName);
+                          }}
+                          className="flex items-center gap-1 text-xs text-green-600 hover:underline"
+                          title="Street View / রাস্তার দৃশ্য"
+                        >
+                          <Camera className="w-3 h-3" />
+                          Street View
+                        </button>
+                      )}
                     </div>
                   </div>
                   

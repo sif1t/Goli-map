@@ -133,11 +133,26 @@ export default function MapSearch({ reports, onLocationSelect }: MapSearchProps)
         },
         (error) => {
           console.error("Error getting location:", error);
-          alert("Unable to get your location. Please enable location services.");
+          
+          // Simple, unified error message
+          const errorMessage = 
+            "Unable to get your location.\n\n" +
+            "📍 Please search for your location using the search bar.\n\n" +
+            (error.code === error.PERMISSION_DENIED ? 
+              "💡 Tip: Allow location permission in browser settings." : 
+              "💡 Tip: You can search for any address or landmark."
+            );
+          
+          alert(errorMessage);
+        },
+        {
+          enableHighAccuracy: true,
+          timeout: 10000,
+          maximumAge: 0
         }
       );
     } else {
-      alert("Geolocation is not supported by your browser.");
+      alert("Geolocation is not supported by your browser.\n\n📍 Please use the search bar instead.");
     }
   };
 

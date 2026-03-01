@@ -4,9 +4,10 @@ import { useEffect, useState, useRef } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, useMapEvents, useMap, LayersControl, Polyline, Circle } from 'react-leaflet';
 import { Icon } from 'leaflet';
 import type { LatLngExpression } from 'leaflet';
-import { MapPin, AlertTriangle, Droplets, Store, X, Navigation, Satellite, Map as MapIcon, Layers as LayersIcon } from 'lucide-react';
+import { MapPin, AlertTriangle, Droplets, Store, X, Navigation, Satellite, Map as MapIcon, Layers as LayersIcon, Camera } from 'lucide-react';
 import type { Report, ReportType } from '@/lib/database.types';
 import GoogleMapSearch from './GoogleMapSearch';
+import StreetView from './StreetView';
 import 'leaflet/dist/leaflet.css';
 
 interface MapComponentProps {
@@ -39,6 +40,24 @@ const icons = {
   verified_shop: createCustomIcon('green'),
 };
 
+// User location icon - Google Maps style blue dot with pulse
+const userLocationIcon = new Icon({
+  iconUrl: 'data:image/svg+xml;base64,' + btoa(`
+    <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+      <!-- Outer pulse ring -->
+      <circle cx="16" cy="16" r="14" fill="#4285F4" opacity="0.2"/>
+      <!-- Main blue circle -->
+      <circle cx="16" cy="16" r="10" fill="#4285F4" stroke="white" stroke-width="3"/>
+      <!-- Inner white dot -->
+      <circle cx="16" cy="16" r="4" fill="white"/>
+    </svg>
+  `),
+  iconSize: [32, 32],
+  iconAnchor: [16, 16],
+  popupAnchor: [0, -16],
+  className: 'user-location-marker',
+});
+
 const reportTypeLabels: Record<ReportType, { label: string; icon: React.ReactElement }> = {
   narrow_lane: { label: 'Narrow Lane', icon: <MapPin className="w-4 h-4" /> },
   electrical_hazard: { label: 'Electrical Hazard', icon: <AlertTriangle className="w-4 h-4" /> },
@@ -53,6 +72,19 @@ function AddReportButton({ onClick }: { onClick: () => void }) {
       className="absolute bottom-20 right-4 z-[1000] bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg shadow-lg font-medium transition-colors"
     >
       + Add Report
+    </button>
+  );
+}
+
+function StreetViewButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      className="absolute bottom-36 right-4 z-[1000] bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg shadow-lg font-medium transition-colors flex items-center gap-2"
+      title="Street View / রাস্তার দৃশ্য"
+    >
+      <Camera className="w-4 h-4" />
+      Street View
     </button>
   );
 }
@@ -212,6 +244,10 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
   const [routeInfo, setRouteInfo] = useState<{ distance: string; duration: string } | null>(null);
   const [routeStart, setRouteStart] = useState<LatLngExpression | null>(null);
   const [routeEnd, setRouteEnd] = useState<LatLngExpression | null>(null);
+  const [showStreetView, setShowStreetView] = useState(false);
+  const [streetViewLocation, setStreetViewLocation] = useState<{ lat: number; lng: number; name?: string } | null>(null);
+  const [showUserLocation, setShowUserLocation] = useState(false);
+  const [locationAccuracy, setLocationAccuracy] = useState<number>(50); // Default accuracy radius in meters
 
   useEffect(() => {
     // Ensure component is fully mounted before initializing map
@@ -226,10 +262,22 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
           const newLocation: LatLngExpression = [position.coords.latitude, position.coords.longitude];
           setUserLocation(newLocation);
           setMapCenter(newLocation);
+          setShowUserLocation(true);
+          // Set accuracy if available
+          if (position.coords.accuracy) {
+            setLocationAccuracy(position.coords.accuracy);
+          }
         },
         (error) => {
           console.error('Error getting location:', error);
-          // Keep default Dhaka location
+          // Keep default Dhaka location - user can search for their location
+          // Geolocation requires HTTPS or localhost access
+          setShowUserLocation(false);
+        },
+        {
+          enableHighAccuracy: true,
+          timeout: 5000,
+          maximumAge: 300000 // 5 minutes cache
         }
       );
     }
@@ -337,6 +385,16 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
     setIsAddingReport(false);
   };
 
+  const handleShowStreetView = (lat: number, lng: number, locationName?: string) => {
+    setStreetViewLocation({ lat, lng, name: locationName });
+    setShowStreetView(true);
+  };
+
+  const handleCloseStreetView = () => {
+    setShowStreetView(false);
+    setStreetViewLocation(null);
+  };
+
   if (!isMounted) {
     return (
       <div className="w-full h-screen flex items-center justify-center bg-gray-100">
@@ -433,6 +491,48 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
         <MapController center={mapCenter} zoom={mapZoom} />
         <MapClickHandler isAddingReport={isAddingReport} onMapClick={handleMapClick} />
 
+        {/* User Location Indicator - Google Maps Style */}
+        {showUserLocation && (
+          <>
+            {/* Accuracy Circle */}
+            <Circle
+              center={userLocation}
+              radius={locationAccuracy}
+              pathOptions={{
+                color: '#4285F4',
+                fillColor: '#4285F4',
+                fillOpacity: 0.1,
+                weight: 1,
+                opacity: 0.3,
+              }}
+            />
+            
+            {/* User Location Marker */}
+            <Marker
+              position={userLocation}
+              icon={userLocationIcon}
+              zIndexOffset={1000}
+            >
+              <Popup>
+                <div className="p-2 text-center">
+                  <div className="flex items-center justify-center gap-2 mb-2">
+                    <Navigation className="w-5 h-5 text-blue-600" />
+                    <span className="font-semibold text-sm">
+                      আপনার অবস্থান / Your Location
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-600">
+                    Accuracy: ±{Math.round(locationAccuracy)}m
+                  </p>
+                  <p className="text-xs text-gray-500 mt-1">
+                    {(userLocation[0] as number).toFixed(6)}, {(userLocation[1] as number).toFixed(6)}
+                  </p>
+                </div>
+              </Popup>
+            </Marker>
+          </>
+        )}
+
         {reports.map((report) => (
           <Marker
             key={report.id}
@@ -519,8 +619,10 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
         reports={reports} 
         onLocationSelect={handleLocationSelect}
         onDirectionsRequest={handleDirectionsRequest}
+        onStreetView={handleShowStreetView}
       />
       <AddReportButton onClick={handleAddReportClick} />
+      <StreetViewButton onClick={() => handleShowStreetView(mapCenter[0] as number, mapCenter[1] as number, "Current View")} />
 
       {/* Route Information Display */}
       {routeInfo && (
@@ -565,6 +667,16 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
           </div>
         </div>
+      )}
+
+      {/* Street View Modal */}
+      {showStreetView && streetViewLocation && (
+        <StreetView
+          latitude={streetViewLocation.lat}
+          longitude={streetViewLocation.lng}
+          locationName={streetViewLocation.name}
+          onClose={handleCloseStreetView}
+        />
       )}
     </div>
   );
