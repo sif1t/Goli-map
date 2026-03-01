@@ -119,80 +119,41 @@ export default function GoogleMapSearch({
     return () => clearTimeout(searchTimeout);
   }, [query, reports]);
 
-  // Auto-complete for "From" location in directions
+  // Autocomplete for "from" location
   useEffect(() => {
-    const searchTimeout = setTimeout(() => {
-      const trimmedQuery = fromLocation.trim();
-      
-      if (trimmedQuery.length === 0) {
+    const searchTimeout = setTimeout(async () => {
+      if (fromLocation.trim().length >= 2) {
+        const suggestions = await searchLocationSuggestions(fromLocation);
+        setFromSuggestions(suggestions);
+        if (suggestions.length > 0) {
+          setShowFromSuggestions(true);
+        }
+      } else {
         setFromSuggestions([]);
-        return;
-      }
-      
-      if (trimmedQuery.length >= 2) {
-        searchLocationSuggestions(trimmedQuery, setFromSuggestions);
+        setShowFromSuggestions(false);
       }
     }, 300);
 
     return () => clearTimeout(searchTimeout);
   }, [fromLocation]);
 
-  // Auto-complete for "To" location in directions
+  // Autocomplete for "to" location
   useEffect(() => {
-    const searchTimeout = setTimeout(() => {
-      const trimmedQuery = toLocation.trim();
-      
-      if (trimmedQuery.length === 0) {
+    const searchTimeout = setTimeout(async () => {
+      if (toLocation.trim().length >= 2) {
+        const suggestions = await searchLocationSuggestions(toLocation);
+        setToSuggestions(suggestions);
+        if (suggestions.length > 0) {
+          setShowToSuggestions(true);
+        }
+      } else {
         setToSuggestions([]);
-        return;
-      }
-      
-      if (trimmedQuery.length >= 2) {
-        searchLocationSuggestions(trimmedQuery, setToSuggestions);
+        setShowToSuggestions(false);
       }
     }, 300);
 
     return () => clearTimeout(searchTimeout);
   }, [toLocation]);
-
-  // Search for location suggestions (for directions autocomplete)
-  const searchLocationSuggestions = async (
-    searchQuery: string,
-    setSuggestions: (suggestions: SearchResult[]) => void
-  ) => {
-    try {
-      const response = await fetch(
-        `https://nominatim.openstreetmap.org/search?` +
-        `format=json&` +
-        `q=${encodeURIComponent(searchQuery)}&` +
-        `limit=5&` +
-        `addressdetails=1&` +
-        `countrycodes=bd&` +
-        `accept-language=bn,en`,
-        {
-          headers: {
-            'Accept-Language': 'bn,en;q=0.9',
-          },
-        }
-      );
-
-      if (response.ok) {
-        const places = await response.json();
-        const suggestions = places.map((place: any) => ({
-          id: `place-${place.place_id}`,
-          name: place.name || place.display_name.split(',')[0],
-          displayName: place.display_name,
-          address: place.display_name,
-          lat: parseFloat(place.lat),
-          lon: parseFloat(place.lon),
-          type: "place" as const,
-        }));
-        setSuggestions(suggestions);
-      }
-    } catch (error) {
-      console.error("Error searching location suggestions:", error);
-    }
-  };
 
   const performSearch = async () => {
     setIsSearching(true);
@@ -471,6 +432,45 @@ export default function GoogleMapSearch({
     setShowDirections(!showDirections);
   };
 
+  // Autocomplete search for location suggestions
+  const searchLocationSuggestions = async (query: string): Promise<SearchResult[]> => {
+    if (query.trim().length < 2) return [];
+
+    try {
+      const response = await fetch(
+        `https://nominatim.openstreetmap.org/search?` +
+        `format=json&` +
+        `q=${encodeURIComponent(query)}&` +
+        `limit=5&` +
+        `addressdetails=1&` +
+        `countrycodes=bd&` +
+        `accept-language=bn,en`,
+        {
+          headers: {
+            'Accept-Language': 'bn,en;q=0.9',
+          },
+        }
+      );
+
+      if (response.ok) {
+        const places = await response.json();
+        return places.map((place: any) => ({
+          id: `suggestion-${place.place_id}`,
+          name: place.name || place.display_name.split(',')[0],
+          displayName: place.display_name,
+          address: getFormattedAddress(place.address) || place.display_name,
+          lat: parseFloat(place.lat),
+          lon: parseFloat(place.lon),
+          type: 'place' as const,
+          icon: '📍',
+        }));
+      }
+    } catch (error) {
+      console.error('Autocomplete error:', error);
+    }
+    return [];
+  };
+
   // Geocode location text to coordinates
   const geocodeLocation = async (locationText: string): Promise<[number, number] | null> => {
     try {
@@ -581,7 +581,7 @@ export default function GoogleMapSearch({
                 value={fromLocation}
                 onChange={(e) => setFromLocation(e.target.value)}
                 onFocus={() => {
-                  if (fromSuggestions.length > 0) {
+                  if (fromSuggestions.length > 0 || fromLocation.trim().length >= 2) {
                     setShowFromSuggestions(true);
                   }
                 }}
@@ -642,7 +642,7 @@ export default function GoogleMapSearch({
                 value={toLocation}
                 onChange={(e) => setToLocation(e.target.value)}
                 onFocus={() => {
-                  if (toSuggestions.length > 0) {
+                  if (toSuggestions.length > 0 || toLocation.trim().length >= 2) {
                     setShowToSuggestions(true);
                   }
                 }}
