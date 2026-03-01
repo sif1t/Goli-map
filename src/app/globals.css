@@ -65,3 +65,68 @@ body {
         opacity: 0.1;
     }
 }
+
+/* Navigation panel animations */
+@keyframes slide-in-left {
+    from {
+        transform: translateX(-100%);
+        opacity: 0;
+    }
+
+    to {
+        transform: translateX(0);
+        opacity: 1;
+    }
+}
+
+@keyframes progress-fill {
+    from {
+        width: 0%;
+    }
+
+    to {
+        width: 100%;
+    }
+}
+
+.navigation-panel {
+    animation: slide-in-left 0.3s ease-out;
+}
+
+.progress-bar-fill {
+    transition: width 1s ease-in-out;
+}
+
+/* ETA number pulse effect */
+@keyframes eta-pulse {
+
+    0%,
+    100% {
+        transform: scale(1);
+    }
+
+    50% {
+        transform: scale(1.05);
+    }
+}
+
+.eta-updating {
+    animation: eta-pulse 0.5s ease-in-out;
+}
+
+/* Speed indicator glow */
+@keyframes speed-glow {
+
+    0%,
+    100% {
+        box-shadow: 0 0 5px rgba(66, 133, 244, 0.3);
+    }
+
+    50% {
+        box-shadow: 0 0 10px rgba(66, 133, 244, 0.5);
+    }
+}
+
+.speed-active {
+    animation: speed-glow 2s ease-in-out infinite;
+}

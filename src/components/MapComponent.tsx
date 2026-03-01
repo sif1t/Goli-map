@@ -248,6 +248,16 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
   const [streetViewLocation, setStreetViewLocation] = useState<{ lat: number; lng: number; name?: string } | null>(null);
   const [showUserLocation, setShowUserLocation] = useState(false);
   const [locationAccuracy, setLocationAccuracy] = useState<number>(50); // Default accuracy radius in meters
+  
+  // Live Navigation states
+  const [isNavigating, setIsNavigating] = useState(false);
+  const [remainingDistance, setRemainingDistance] = useState<number>(0); // in meters
+  const [remainingTime, setRemainingTime] = useState<number>(0); // in seconds
+  const [distanceTraveled, setDistanceTraveled] = useState<number>(0); // in meters
+  const [currentSpeed, setCurrentSpeed] = useState<number>(0); // in km/h
+  const [totalRouteDistance, setTotalRouteDistance] = useState<number>(0); // in meters
+  const [totalRouteTime, setTotalRouteTime] = useState<number>(0); // in seconds
+  const navigationWatchId = useRef<number | null>(null);
 
   useEffect(() => {
     // Ensure component is fully mounted before initializing map
@@ -294,7 +304,7 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
       
       // Use OSRM (Open Source Routing Machine) for routing
       const response = await fetch(
-        `https://router.project-osrm.org/route/v1/driving/${from[1]},${from[0]};${to[1]},${to[0]}?overview=full&geometries=geojson`
+        `https://router.project-osrm.org/route/v1/driving/${from[1]},${from[0]};${to[1]},${to[0]}?overview=full&geometries=geojson&steps=true`
       );
 
       if (!response.ok) {
@@ -322,6 +332,13 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
           distance: `${distanceKm} কিমি / ${distanceKm} km`,
           duration: `${durationMin} মিনিট / ${durationMin} min`,
         });
+        
+        // Store total route info for live navigation
+        setTotalRouteDistance(route.distance);
+        setTotalRouteTime(route.duration);
+        setRemainingDistance(route.distance);
+        setRemainingTime(route.duration);
+        setDistanceTraveled(0);
 
         // Fit map to show entire route
         setMapCenter(from as LatLngExpression);
@@ -342,7 +359,109 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
     setRouteInfo(null);
     setRouteStart(null);
     setRouteEnd(null);
+    
+    // Stop navigation if active
+    if (isNavigating) {
+      stopNavigation();
+    }
   };
+
+  // Start live navigation
+  const startNavigation = () => {
+    if (!routePath || !routeEnd) return;
+    
+    setIsNavigating(true);
+    
+    // Watch user's position continuously
+    if (navigator.geolocation) {
+      const watchId = navigator.geolocation.watchPosition(
+        (position) => {
+          const currentPos: [number, number] = [position.coords.latitude, position.coords.longitude];
+          const destination: [number, number] = [routeEnd[0] as number, routeEnd[1] as number];
+          
+          // Update user location
+          setUserLocation(currentPos);
+          setMapCenter(currentPos);
+          setShowUserLocation(true);
+          
+          // Calculate remaining distance (straight line to destination)
+          const remaining = calculateDistance(currentPos[0], currentPos[1], destination[0], destination[1]);
+          setRemainingDistance(remaining);
+          
+          // Calculate distance traveled
+          if (routeStart) {
+            const start: [number, number] = [routeStart[0] as number, routeStart[1] as number];
+            const traveled = calculateDistance(start[0], start[1], currentPos[0], currentPos[1]);
+            setDistanceTraveled(traveled);
+          }
+          
+          // Estimate remaining time based on current speed or average speed
+          const speed = position.coords.speed ? position.coords.speed * 3.6 : 30; // km/h, default 30 if not available
+          setCurrentSpeed(Math.round(speed));
+          
+          if (speed > 0) {
+            const remainingTimeInSeconds = (remaining / 1000) / speed * 3600;
+            setRemainingTime(remainingTimeInSeconds);
+          } else {
+            // Use average speed from route
+            const avgSpeed = totalRouteDistance > 0 ? (totalRouteDistance / totalRouteTime) * 3.6 : 30;
+            const remainingTimeInSeconds = (remaining / 1000) / avgSpeed * 3600;
+            setRemainingTime(remainingTimeInSeconds);
+          }
+          
+          // Check if arrived (within 50 meters)
+          if (remaining < 50) {
+            stopNavigation();
+            alert('আপনি গন্তব্যে পৌঁছেছেন! / You have arrived at your destination!');
+          }
+        },
+        (error) => {
+          console.error('Navigation tracking error:', error);
+        },
+        {
+          enableHighAccuracy: true,
+          timeout: 10000,
+          maximumAge: 0
+        }
+      );
+      
+      navigationWatchId.current = watchId;
+    }
+  };
+
+  // Stop navigation
+  const stopNavigation = () => {
+    setIsNavigating(false);
+    if (navigationWatchId.current !== null) {
+      navigator.geolocation.clearWatch(navigationWatchId.current);
+      navigationWatchId.current = null;
+    }
+  };
+
+  // Calculate distance between two coordinates (Haversine formula)
+  const calculateDistance = (lat1: number, lon1: number, lat2: number, lon2: number): number => {
+    const R = 6371e3; // Earth's radius in meters
+    const φ1 = lat1 * Math.PI / 180;
+    const φ2 = lat2 * Math.PI / 180;
+    const Δφ = (lat2 - lat1) * Math.PI / 180;
+    const Δλ = (lon2 - lon1) * Math.PI / 180;
+
+    const a = Math.sin(Δφ / 2) * Math.sin(Δφ / 2) +
+              Math.cos(φ1) * Math.cos(φ2) *
+              Math.sin(Δλ / 2) * Math.sin(Δλ / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+
+    return R * c; // Distance in meters
+  };
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      if (navigationWatchId.current !== null) {
+        navigator.geolocation.clearWatch(navigationWatchId.current);
+      }
+    };
+  }, []);
 
   const handleAddReportClick = () => {
     setIsAddingReport(true);
@@ -624,27 +743,140 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
       <AddReportButton onClick={handleAddReportClick} />
       <StreetViewButton onClick={() => handleShowStreetView(mapCenter[0] as number, mapCenter[1] as number, "Current View")} />
 
-      {/* Route Information Display */}
+      {/* Live Navigation Panel - Google Maps Style */}
       {routeInfo && (
-        <div className="absolute top-20 left-4 z-[1000] bg-white rounded-lg shadow-lg p-4 max-w-xs">
-          <div className="flex items-start justify-between mb-2">
-            <div>
-              <h3 className="font-bold text-sm mb-1">রুট তথ্য / Route Info</h3>
-              <div className="space-y-1 text-xs text-gray-600">
-                <p>📏 দূরত্ব: {routeInfo.distance}</p>
-                <p>⏱️ সময়: {routeInfo.duration}</p>
+        <div className="navigation-panel absolute top-20 left-4 z-[1000] bg-white rounded-xl shadow-2xl overflow-hidden max-w-sm">
+          {isNavigating ? (
+            // Active Navigation View
+            <div className="bg-gradient-to-r from-blue-600 to-blue-700">
+              {/* ETA Header */}
+              <div className="p-6 text-white">
+                <div className="flex items-end justify-between mb-3">
+                  <div>
+                    <div className="text-xs text-blue-100 mb-1">পৌঁছানোর সময় / ETA</div>
+                    <div className="text-4xl font-bold eta-updating">
+                      {Math.floor(remainingTime / 60)} min
+                    </div>
+                    <div className="text-sm text-blue-100 mt-1">
+                      {new Date(Date.now() + remainingTime * 1000).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-2xl font-bold">
+                      {(remainingDistance / 1000).toFixed(1)} km
+                    </div>
+                    <div className="text-xs text-blue-100">remaining</div>
+                  </div>
+                </div>
+                
+                {/* Progress Bar */}
+                <div className="bg-white/30 rounded-full h-2 mt-3">
+                  <div 
+                    className="progress-bar-fill bg-white rounded-full h-2"
+                    style={{ 
+                      width: `${totalRouteDistance > 0 ? (distanceTraveled / totalRouteDistance) * 100 : 0}%` 
+                    }}
+                  />
+                </div>
+              </div>
+              
+              {/* Stats */}
+              <div className="bg-white p-4 grid grid-cols-3 gap-3 border-t border-gray-100">
+                <div className="text-center">
+                  <div className={`text-lg font-bold text-gray-800 ${currentSpeed > 0 ? 'speed-active' : ''}`}>
+                    {currentSpeed}
+                  </div>
+                  <div className="text-xs text-gray-500">km/h</div>
+                </div>
+                <div className="text-center border-l border-r border-gray-200">
+                  <div className="text-lg font-bold text-gray-800">
+                    {(distanceTraveled / 1000).toFixed(1)}
+                  </div>
+                  <div className="text-xs text-gray-500">km traveled</div>
+                </div>
+                <div className="text-center">
+                  <div className="text-lg font-bold text-gray-800">
+                    {Math.round((distanceTraveled / totalRouteDistance) * 100)}%
+                  </div>
+                  <div className="text-xs text-gray-500">complete</div>
+                </div>
+              </div>
+              
+              {/* Controls */}
+              <div className="bg-gray-50 p-3 flex gap-2">
+                <button
+                  onClick={stopNavigation}
+                  className="flex-1 px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg font-medium transition-colors text-sm"
+                >
+                  Stop Navigation
+                </button>
+                <button
+                  onClick={handleClearRoute}
+                  className="px-4 py-2 bg-gray-300 hover:bg-gray-400 text-gray-700 rounded-lg transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
             </div>
-            <button
-              onClick={handleClearRoute}
-              className="text-gray-400 hover:text-gray-600"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-          <div className="text-xs text-blue-600 mt-2">
-            🟢 শুরু → 🔴 গন্তব্য
-          </div>
+          ) : (
+            // Route Preview - Not Started
+            <div>
+              <div className="p-4">
+                <div className="flex items-start justify-between mb-3">
+                  <div className="flex-1">
+                    <h3 className="font-bold text-lg mb-2 flex items-center gap-2">
+                      <Navigation className="w-5 h-5 text-blue-600" />
+                      রুট তথ্য / Route Info
+                    </h3>
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-3 text-sm">
+                        <span className="text-2xl">📏</span>
+                        <div>
+                          <div className="font-semibold text-gray-800">দূরত্ব / Distance</div>
+                          <div className="text-gray-600">{routeInfo.distance}</div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-3 text-sm">
+                        <span className="text-2xl">⏱️</span>
+                        <div>
+                          <div className="font-semibold text-gray-800">সময় / Duration</div>
+                          <div className="text-gray-600">{routeInfo.duration}</div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    onClick={handleClearRoute}
+                    className="text-gray-400 hover:text-gray-600 p-1"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+                
+                <div className="flex items-center gap-2 text-xs text-gray-600 mb-3 p-2 bg-blue-50 rounded-lg">
+                  <span>🟢</span>
+                  <span>শুরুর স্থান</span>
+                  <span>→</span>
+                  <span>🔴</span>
+                  <span>গন্তব্য</span>
+                </div>
+              </div>
+              
+              {/* Start Navigation Button */}
+              <div className="bg-gradient-to-r from-blue-600 to-blue-700 p-4">
+                <button
+                  onClick={startNavigation}
+                  className="w-full bg-white hover:bg-gray-100 text-blue-700 font-bold py-3 px-4 rounded-lg transition-colors flex items-center justify-center gap-2"
+                >
+                  <Navigation className="w-5 h-5" />
+                  Start Navigation
+                </button>
+                <p className="text-xs text-blue-100 text-center mt-2">
+                  📍 Live tracking will begin when you start
+                </p>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
