@@ -110,6 +110,25 @@ function MapController({ center, zoom }: { center: LatLngExpression; zoom: numbe
   return null;
 }
 
+function RouteViewController({ routePath }: { routePath: LatLngExpression[] | null }) {
+  const map = useMap();
+  
+  useEffect(() => {
+    if (routePath && routePath.length > 0) {
+      // Fit map to show entire route with some padding
+      const bounds = routePath.map(coord => coord as [number, number]);
+      map.fitBounds(bounds, { 
+        padding: [50, 50],
+        maxZoom: 15,
+        animate: true,
+        duration: 0.5
+      });
+    }
+  }, [routePath, map]);
+  
+  return null;
+}
+
 function MapClickHandler({
   isAddingReport,
   onMapClick,
@@ -254,6 +273,7 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
   const [routePath, setRoutePath] = useState<LatLngExpression[] | null>(null);
   const [routeInfo, setRouteInfo] = useState<{ distance: string; duration: string } | null>(null);
   const [routeStart, setRouteStart] = useState<LatLngExpression | null>(null);
+  const [showRouteSuccess, setShowRouteSuccess] = useState(false);
   const [routeEnd, setRouteEnd] = useState<LatLngExpression | null>(null);
   const [showStreetView, setShowStreetView] = useState(false);
   const [streetViewLocation, setStreetViewLocation] = useState<{ lat: number; lng: number; name?: string } | null>(null);
@@ -380,9 +400,10 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
         setCurrentStepIndex(0);
         setDistanceToNextTurn(steps[0]?.distance || 0);
 
-        // Fit map to show entire route
-        setMapCenter(from as LatLngExpression);
-        setMapZoom(12);
+        // Route will be automatically displayed by RouteViewController component
+        // Show success notification
+        setShowRouteSuccess(true);
+        setTimeout(() => setShowRouteSuccess(false), 3000); // Hide after 3 seconds
       } else {
         throw new Error('No route found');
       }
@@ -728,6 +749,7 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
         </LayersControl>
 
         <MapController center={mapCenter} zoom={mapZoom} />
+        <RouteViewController routePath={routePath} />
         <MapClickHandler isAddingReport={isAddingReport} onMapClick={handleMapClick} />
 
         {/* User Location Indicator - Google Maps Style */}
@@ -772,29 +794,115 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
           </>
         )}
 
-        {reports.map((report) => (
-          <Marker
-            key={report.id}
-            position={[report.latitude, report.longitude]}
-            icon={icons[report.type]}
-          >
-            <Popup>
-              <div className="p-2">
-                <div className="flex items-center gap-2 mb-2">
-                  {reportTypeLabels[report.type].icon}
-                  <span className="font-semibold text-sm">
-                    {reportTypeLabels[report.type].label}
-                  </span>
+        {reports.map((report) => {
+          // Calculate distance from user to report (if user location available)
+          const distanceFromUser = userLocation 
+            ? calculateDistance(
+                userLocation[0] as number, 
+                userLocation[1] as number,
+                report.latitude, 
+                report.longitude
+              )
+            : null;
+          
+          return (
+            <Marker
+              key={report.id}
+              position={[report.latitude, report.longitude]}
+              icon={icons[report.type]}
+            >
+              <Popup>
+                <div className="p-2 min-w-[200px]">
+                  <div className="flex items-center gap-2 mb-2">
+                    {reportTypeLabels[report.type].icon}
+                    <span className="font-semibold text-sm">
+                      {reportTypeLabels[report.type].label}
+                    </span>
+                  </div>
+                  <h3 className="font-bold text-base mb-1">{report.title}</h3>
+                  <p className="text-sm text-gray-600 mb-2">{report.description}</p>
+                  
+                  {/* Distance from user */}
+                  {distanceFromUser !== null && (
+                    <div className="flex items-center gap-1 text-xs text-blue-600 mb-2 bg-blue-50 px-2 py-1 rounded">
+                      <MapPin className="w-3 h-3" />
+                      <span>
+                        {distanceFromUser < 1000 
+                          ? `${Math.round(distanceFromUser)} m away` 
+                          : `${(distanceFromUser / 1000).toFixed(1)} km away`}
+                      </span>
+                    </div>
+                  )}
+                  
+                  <p className="text-xs text-gray-400 mb-3">
+                    📅 {new Date(report.created_at).toLocaleDateString('en-US', { 
+                      month: 'short', 
+                      day: 'numeric', 
+                      year: 'numeric' 
+                    })}
+                  </p>
+                  
+                  {/* Get Directions Button */}
+                  <button
+                    onClick={async () => {
+                      try {
+                        if (userLocation) {
+                          await handleDirectionsRequest(
+                            [userLocation[0] as number, userLocation[1] as number],
+                            [report.latitude, report.longitude]
+                          );
+                          // Success - route will be displayed automatically
+                        } else {
+                          // Get current location first
+                          if (navigator.geolocation) {
+                            navigator.geolocation.getCurrentPosition(
+                              async (position) => {
+                                const currentPos: [number, number] = [
+                                  position.coords.latitude,
+                                  position.coords.longitude
+                                ];
+                                setUserLocation(currentPos);
+                                setMapCenter(currentPos);
+                                await handleDirectionsRequest(
+                                  currentPos,
+                                  [report.latitude, report.longitude]
+                                );
+                              },
+                              (error) => {
+                                alert('দিকনির্দেশনা পেতে আপনার লোকেশন চালু করুন / Please enable location to get directions');
+                              },
+                              {
+                                enableHighAccuracy: true,
+                                timeout: 10000,
+                                maximumAge: 0
+                              }
+                            );
+                          }
+                        }
+                      } catch (error) {
+                        console.error('Error getting directions:', error);
+                      }
+                    }}
+                    disabled={isLoading}
+                    className="w-full flex items-center justify-center gap-2 px-3 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-all shadow-md hover:shadow-lg"
+                  >
+                    {isLoading ? (
+                      <>
+                        <div className="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></div>
+                        <span>গণনা করা হচ্ছে... / Calculating...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Navigation className="w-4 h-4" />
+                        <span>দিকনির্দেশনা / Directions</span>
+                      </>
+                    )}
+                  </button>
                 </div>
-                <h3 className="font-bold text-base mb-1">{report.title}</h3>
-                <p className="text-sm text-gray-600 mb-2">{report.description}</p>
-                <p className="text-xs text-gray-400">
-                  {new Date(report.created_at).toLocaleDateString()}
-                </p>
-              </div>
-            </Popup>
-          </Marker>
-        ))}
+              </Popup>
+            </Marker>
+          );
+        })}
 
         {/* Route Visualization */}
         {routePath && (
@@ -1112,6 +1220,18 @@ export default function MapComponent({ reports, onAddReport }: MapComponentProps
           locationName={streetViewLocation.name}
           onClose={handleCloseStreetView}
         />
+      )}
+
+      {/* Route Success Notification */}
+      {showRouteSuccess && (
+        <div className="absolute top-24 left-1/2 transform -translate-x-1/2 z-[1001] bg-green-600 text-white px-6 py-3 rounded-lg shadow-xl flex items-center gap-3 animate-slide-down">
+          <div className="bg-white rounded-full p-1">
+            <svg className="w-5 h-5 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+            </svg>
+          </div>
+          <span className="font-medium">রুট তৈরি হয়েছে! / Route calculated!</span>
+        </div>
       )}
     </div>
   );

@@ -29,10 +29,27 @@ body {
 /* Leaflet popup styling improvements */
 .leaflet-popup-content-wrapper {
     @apply rounded-lg shadow-lg;
+    padding: 0;
+    max-width: 280px;
 }
 
 .leaflet-popup-content {
     margin: 0;
+    width: auto !important;
+}
+
+.leaflet-popup-tip {
+    @apply shadow-md;
+}
+
+/* Report popup hover effect */
+.leaflet-popup button {
+    transition: all 0.2s ease;
+}
+
+.leaflet-popup button:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 8px rgba(37, 99, 235, 0.3);
 }
 
 /* User location marker pulse animation - Google Maps style */
@@ -196,4 +213,21 @@ body {
 
 .next-turn-preview {
     animation: next-preview-fade 0.3s ease-out;
+}
+
+/* Success notification slide down */
+@keyframes slide-down {
+    from {
+        transform: translate(-50%, -100%);
+        opacity: 0;
+    }
+
+    to {
+        transform: translate(-50%, 0);
+        opacity: 1;
+    }
+}
+
+.animate-slide-down {
+    animation: slide-down 0.4s ease-out;
 }
